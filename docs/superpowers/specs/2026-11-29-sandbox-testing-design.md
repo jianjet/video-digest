@@ -93,8 +93,16 @@ Claude reads the tool's official page and repository (WebSearch, WebFetch; never
   and judges: did it produce what was claimed, partly, or not; with the evidence (output excerpt, screenshot).
 - **Claude tools:** for a Claude Code skill, plugin or MCP server, the agent installs Claude Code in the VM and the job
   carries the VM-only Anthropic API key for that test only; the key is never in the snapshot and the VM reverts after.
-- **Stop conditions:** a step that asks for an account, payment, or a third-party key; the step or time cap; the VM
-  not answering. The test ends with what it got so far.
+- **API keys for tools (user's choice):** the user creates a key on the tool's site (ideally a separate key with a small
+  credit limit) and puts it in a **sandbox keys file** on the PC (`C:\Users\PC\video-digest\sandbox\keys.env`, never
+  committed, never sent to Telegram), e.g. `HIGGSFIELD_API_KEY=…`. A test passes only that tool's key into the VM for
+  that test; the VM is reverted afterwards. Claude never creates keys or accounts.
+- **Browser logins (user's choice: pause):** at a step that needs an account login, the test pauses and Telegram says
+  "<tool> needs you to log in: open the sandbox VM window", with **Continue** / **Stop**. The user logs in in the
+  VMware window themselves (a spare or test account); Claude never types passwords or codes. The pause waits up to
+  30 minutes, then the test ends with "needs login".
+- **Stop conditions:** payment needed; a key missing from the keys file; a login not done in time; the step or time
+  cap; the VM not answering. The test ends with what it got so far, and the result offers **Test again**.
 
 ### 4. The VM, set up once
 - Inside the VM: VMware Tools (shared folders at `/mnt/hgfs/inbox`, `/mnt/hgfs/outbox`), automatic login for a test
