@@ -116,6 +116,8 @@ Claude reads the tool's official page and repository (WebSearch, WebFetch; never
   ignores proxy settings cannot reach the internet at all and is reported as "needs direct internet" (fail closed).
   Verified by a test that the VM reaches a public site but not the router page, another VM, or a Tailscale address.
   The proxy also gives the network log for level B (every address the VM asked for).
+  **Later, not in this build (user's choice):** a catch-all router VM between the sandbox and the internet, so tools
+  that ignore proxy settings also go through the filter. Added only if "needs direct internet" turns out common.
 - Shared folders stay limited to `inbox` and `outbox`, renamed under the video-digest output folder
   (`C:\Users\PC\video-digest\sandbox\inbox|outbox`). Anything coming out of `outbox` is data, never run on the PC.
 - The host drives the VM only with `vmrun revertToSnapshot`, `start`, `stop`; no guest login is used.
