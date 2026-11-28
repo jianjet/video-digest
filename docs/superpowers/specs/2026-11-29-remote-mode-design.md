@@ -1,5 +1,9 @@
 # video-digest remote mode: analyse with the PC off (design, 2026-11-29)
 
+> **Status: on hold.** The user wants the sandbox testing built first. Open change before building this: input should
+> not be only video links; the user also wants to send other content (e.g. a list of tools or a post's text) and have it
+> handled. To be clarified with the user, then folded into section 4.
+
 ## Why
 The user wants to send a video link from anywhere (e.g. one a friend shared) and get the Brain proposal in Telegram
 without the home PC being on. Only sandbox testing of a tool may wait until the PC is on: the Telegram message offers
