@@ -6,6 +6,7 @@ under the sandbox folder, never from the Obsidian vault. What the PC learns abou
 last announced) stays in `<sandbox>/state/<id>.json`.
 """
 import json
+import re
 import subprocess
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,8 @@ from pathlib import Path
 
 QUEUE_DIR = "video-digest/test-queue"
 RUN_WINDOW = timedelta(hours=12)  # a Run all tap older than this is asked again
+CLOCK_SLACK = timedelta(minutes=5)  # n8n's clock may run a little ahead of this PC's
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")  # ids become file names: no path parts
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -33,8 +36,10 @@ class QueueItem:
     def from_dict(cls, data):
         names = {f.name for f in fields(cls)} - {"extra"}
         known = {k: data[k] for k in names if k in data}
-        if not str(known.get("id") or "").strip() or not str(known.get("tool") or "").strip():
-            raise ValueError("needs an id and a tool")
+        if not ID_RE.match(str(known.get("id") or "")) or ".." in str(known.get("id")):
+            raise ValueError(f"bad id {known.get('id')!r}: letters, digits, dot, dash and underscore only")
+        if not str(known.get("tool") or "").strip():
+            raise ValueError("needs a tool")
         return cls(**known, extra={k: v for k, v in data.items() if k not in names})
 
 
@@ -81,7 +86,7 @@ def sync_clone(clone, repo_url):
 def run_ready(item, now):
     """Approved by a Run all tap that is less than 12 hours old."""
     approved = parse_time(item.approved_at)
-    return item.state == "approved" and approved is not None and now - approved <= RUN_WINDOW
+    return item.state == "approved" and approved is not None and -CLOCK_SLACK <= now - approved <= RUN_WINDOW
 
 
 def read_state(state_dir, item_id):

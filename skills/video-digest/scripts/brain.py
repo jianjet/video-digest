@@ -168,6 +168,9 @@ def check(proposal, topics_rel, repo):
             isinstance(t, dict) and isinstance(t.get("tool"), str) and 0 < len(t["tool"].strip()) <= MAX_TITLE
             for t in try_now):
         raise ProposalError(f"try_now must be a list of objects, each with a tool name of 1-{MAX_TITLE} characters")
+    pid = str(proposal.get("id") or "")
+    if pid and (not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$", pid) or ".." in pid):
+        raise ProposalError(f"id must be letters, digits, dot, dash and underscore only: {pid!r}")
     local = repo / path
     if action == "update" and not local.exists():
         raise ProposalError(f"update of a note that does not exist: {path} (use create)")

@@ -102,6 +102,7 @@
 - [ ] Switch the `sandbox` vmx to host-only (VMnet1) with the VM off; confirm the other two VMs still read `nat`.
 - [ ] User runs `setup_vm.sh` in the VM console; check `agent-alive` appears in `outbox`; retake `clean-base`.
 - [ ] Start the proxy; from the VM: a public site works, `192.168.x.1`, another VM's address and a `100.x` Tailscale address are refused; no direct route out (`curl --noproxy '*' https://example.com` fails).
+- [ ] Review checks (final review I-2, I-3, I-5): a Windows Firewall rule on VMnet1 allows only TCP 3128 from the VM, and a port scan of the PC from the VM finds nothing else open; in a headless test run, Claude reading a file outside the test folder (e.g. `.env`) is denied, and `step --cmd "$(whoami)"` is denied; the installed Claude Code accepts `--strict-mcp-config --mcp-config '{"mcpServers": {}}'`.
 - [ ] User creates the VM-only Anthropic key with a spend cap and adds `VM_ANTHROPIC_KEY` to `.env`; imports both n8n files; Task Scheduler: `sandbox.py check` at logon and every 30 minutes.
 - [ ] First live test on a harmless CLI tool (e.g. `ripgrep`) end to end: Test in sandbox → waiting notice → Run all → result in Telegram → Brain update proposal → report on disk.
 - [ ] HANDOFF updated with the outcome; commit; push.

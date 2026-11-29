@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import ipaddress
 import json
+import socket
 import time
 from pathlib import Path
 
@@ -30,11 +31,13 @@ def is_blocked(addr):
         return True
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return any(ip in net for net in BLOCKED if net.version == ip.version)
+    if ip.version == 6:
+        return True  # a LAN device's (or this PC's) global IPv6 address is in no private range: refuse IPv6
+    return not ip.is_global or any(ip in net for net in BLOCKED if net.version == 4)
 
 
 async def resolve(host, port):
-    infos = await asyncio.get_running_loop().getaddrinfo(host, port)
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, family=socket.AF_INET)
     return list(dict.fromkeys(info[4][0] for info in infos))
 
 

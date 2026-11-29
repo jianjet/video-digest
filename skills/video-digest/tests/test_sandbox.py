@@ -15,6 +15,7 @@ import vd_config  # noqa: E402
 vd_config.REPO_ENV = None  # the developer's own .env must not change test results
 import sandbox  # noqa: E402
 import sandbox_queue as sq  # noqa: E402
+import brain  # noqa: E402
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -142,7 +143,9 @@ class Proxy(unittest.TestCase):
         for addr in ("10.1.2.3", "172.20.0.1", "192.168.1.1", "127.0.0.1", "169.254.1.1", "100.100.1.1", "::1",
                      "fd00::1", "fe80::1"):
             self.assertTrue(self.sp.is_blocked(addr), addr)
-        for addr in ("1.1.1.1", "140.82.112.3", "2606:4700:4700::1111"):
+        for addr in ("198.18.0.1", "192.0.0.1", "240.0.0.1", "2606:4700:4700::1111", "2001:db8::1"):
+            self.assertTrue(self.sp.is_blocked(addr), addr)  # not global, or IPv6 (a LAN device's global v6)
+        for addr in ("1.1.1.1", "140.82.112.3"):
             self.assertFalse(self.sp.is_blocked(addr), addr)
 
     def exchange(self, request, resolver=None, allow_all=False):
@@ -308,8 +311,9 @@ class Agent(unittest.TestCase):
 class FakeVm:
     """Stands in for sandbox_vm.Vm: answers shell steps, screenshots and records, counts reverts."""
 
-    def __init__(self, mode="hostonly", ready=True):
+    def __init__(self, mode="hostonly", ready=True, png=None):
         self.mode, self.ready, self.calls, self.jobs = mode, ready, [], []
+        self.png, self.job_names, self.numbers = png, [], []
 
     def network_mode(self):
         return self.mode
@@ -328,6 +332,8 @@ class FakeVm:
 
     def run_job(self, job, n, request, timeout):
         self.jobs.append(request)
+        self.job_names.append(job)
+        self.numbers.append(n)
         if request["kind"] == "record":
             before = sum(1 for r in self.jobs if r["kind"] == "record") == 1
             return {"packages": {"apt": ["base 1"] + ([] if before else ["ripgrep 14"]), "pip": [], "npm": [], "snap": []},
@@ -336,7 +342,7 @@ class FakeVm:
         if request["kind"] == "shell":
             return {"exit": 0, "stdout": f"ran {request['cmd']}", "stderr": "", "seconds": 0.1}
         if request["kind"] == "screenshot":
-            return {"error": "screenshot failed"}
+            return {"png": self.png} if self.png else {"error": "screenshot failed"}
         return {"ok": True}
 
 
@@ -381,7 +387,7 @@ class Run(unittest.TestCase):
             "verdict": verdict, "reason": "", "keys": list(keys), "claude_tool": claude_tool, "plan": ["install", "search"]}})
 
     def run_all(self, vm, claude=None):
-        def default_claude(prompt, cfg, allowed, cwd=None):
+        def default_claude(prompt, cfg, allowed, cwd=None, **kw):
             sandbox.cmd_step(cfg, "sudo apt-get install -y ripgrep", 60, vm=vm)
             sandbox.cmd_step(cfg, "rg --version", 60, vm=vm)
             sandbox.cmd_finish(cfg, "works", "yes", "installs from apt and searches as claimed")
@@ -442,9 +448,9 @@ class Run(unittest.TestCase):
         self.item("q2", tool="jq")
         vm = FakeVm(ready=False)
         self.run_all(vm)
-        results = [p for k, p in self.notices if k == "result"]
-        self.assertEqual([(r["tool"], r["verdict"]) for r in results], [("ripgrep", "broken"), ("jq", "broken")])
-        self.assertIn("VM not answering", results[0]["summary"])
+        self.assertEqual([k for k, _ in self.notices], ["error", "error"])  # a setup problem, not a verdict on the tool
+        self.assertIn("VM not answering", self.notices[0][1]["text"])
+        self.assertEqual(self.sent, [])  # nothing proposed to the Brain
         self.assertEqual(vm.calls.count("revert"), 4)
 
     def test_the_step_cap(self):
@@ -452,7 +458,7 @@ class Run(unittest.TestCase):
         vm = FakeVm()
         caps = []
 
-        def greedy(prompt, cfg, allowed, cwd=None):
+        def greedy(prompt, cfg, allowed, cwd=None, **kw):
             for _ in range(5):
                 caps.append(sandbox.cmd_step(cfg, "echo", 10, vm=vm))
             sandbox.cmd_finish(cfg, "partly", "unknown", "ran out of steps")
@@ -484,6 +490,203 @@ class Run(unittest.TestCase):
         self.assertEqual(self.notices[0][0], "login")
         self.assertEqual(sandbox.cmd_wait_login(self.cfg, "ripgrep", notify=lambda *a: None, sleep=lambda s: None,
                                                 limit=0, control_name="none"), "timeout")
+
+
+class ReviewFixesRun(Run):
+    """Findings of the final review (C-1, C-2, I-1, I-2, I-3, I-6, I-7, I-10, I-11, I-12)."""
+
+    def active(self, job="j"):
+        sandbox.write_active(self.cfg, {"id": "q1", "tool": "ripgrep", "job": job, "steps": 0, "seq": 0,
+                                        "run_dir": str(self.results / "run")})
+
+    def test_c1_a_screenshot_name_cannot_leave_the_outbox(self):
+        (self.sandbox_dir / "keys.env").write_text("HIGGSFIELD_API_KEY=sekret123\n", encoding="utf-8")
+        for evil in ("../../keys.env", str(self.sandbox_dir / "keys.env"), "1.txt"):
+            self.active()
+            got = sandbox.cmd_screenshot(self.cfg, vm=FakeVm(png=evil))
+            self.assertIn("error", got, evil)
+            self.assertFalse((self.results / "run" / "screens").exists() and
+                             any((self.results / "run" / "screens").iterdir()), evil)
+
+    def test_c1_a_real_png_is_copied(self):
+        self.active()
+        shot = self.sandbox_dir / "outbox" / "j" / "1.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 10)
+        got = sandbox.cmd_screenshot(self.cfg, vm=FakeVm(png="1.png"))
+        self.assertTrue(Path(got["png"]).read_bytes().startswith(b"\x89PNG"))
+
+    def test_c1_a_file_that_is_not_a_png_is_refused(self):
+        self.active()
+        fake = self.sandbox_dir / "outbox" / "j" / "1.png"
+        fake.parent.mkdir(parents=True)
+        fake.write_text("HIGGSFIELD_API_KEY=sekret123", encoding="utf-8")
+        self.assertIn("error", sandbox.cmd_screenshot(self.cfg, vm=FakeVm(png="1.png")))
+
+    def test_c2_inbox_and_outbox_are_emptied(self):
+        for box in ("inbox", "outbox"):
+            old = self.sandbox_dir / box / "old"
+            old.mkdir(parents=True)
+            (old / "1.json").write_text('{"kind": "put-secret", "value": "sekret123"}', encoding="utf-8")
+        self.item()
+        self.run_all(FakeVm())
+        for box in ("inbox", "outbox"):
+            self.assertEqual([p for p in (self.sandbox_dir / box).rglob("*") if p.is_file()], [], box)
+
+    def test_c2_each_run_gets_its_own_job_and_report(self):
+        vm = FakeVm()
+        self.item()
+        self.run_all(vm)
+        first = set(vm.job_names)
+        self.item()  # Test again, same day, same id
+        self.run_all(vm)
+        self.assertEqual(len(set(vm.job_names) - first), 1)
+        self.assertEqual(len(list(self.results.glob("*-ripgrep*/report.md"))), 2)
+
+    def test_i1_precheck_keeps_only_plain_key_names(self):
+        reply = '{"verdict": "test", "reason": "", "keys": ["GOOD_KEY", "bad key", "../X", "lower"], "plan": []}'
+        got = sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=lambda *a, **k: reply)
+        self.assertEqual(got["keys"], ["GOOD_KEY"])
+
+    def test_i2_precheck_runs_claude_locked_down_in_an_empty_folder(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"], seen["cwd"] = cmd, kw.get("cwd")
+            seen["files"] = list(Path(kw["cwd"]).iterdir()) if kw.get("cwd") else None
+            return subprocess.CompletedProcess(cmd, 0, '{"verdict": "skip", "reason": "x"}', "")
+        with unittest.mock.patch.object(sandbox.subprocess, "run", fake_run):
+            sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg)
+        cmd = seen["cmd"]
+        self.assertIn("--strict-mcp-config", cmd)
+        denied = cmd[cmd.index("--disallowedTools") + 1]
+        for rule in ("Read", "Bash", "WebFetch(domain:instagram.com)"):
+            self.assertIn(rule, denied)
+        self.assertEqual(seen["files"], [])  # an empty working folder, not the repo with its .env
+
+    def test_i2_a_test_run_denies_reading_the_sandbox_folder(self):
+        self.item()
+        seen = {}
+
+        def claude(prompt, cfg, allowed, cwd=None, deny=""):
+            seen["deny"] = deny
+            sandbox.cmd_finish(cfg, "works", "yes", "ok")
+        self.run_all(FakeVm(), claude=claude)
+        self.assertIn(sandbox.read_path_rule(self.sandbox_dir), seen["deny"])
+        self.assertIn("WebFetch", seen["deny"])
+
+    def test_i3_the_test_prompt_says_single_quotes(self):
+        self.assertIn("single quotes", (sandbox.PROMPTS / "test.md").read_text(encoding="utf-8"))
+
+    def test_i6_a_failed_notice_does_not_stop_the_batch_or_repeat_the_test(self):
+        self.item("q1")
+        self.item("q2", tool="jq")
+        vm = FakeVm()
+
+        def failing(kind, payload, cfg):
+            raise brain.ProposalError("cannot reach n8n")
+        sandbox.cmd_run(self.cfg, vm=vm, start_proxy=lambda cfg, log: FakeProxy(log),
+                        claude=lambda *a, **k: sandbox.cmd_finish(self.cfg, "works", "yes", "ok"),
+                        notify=failing, send=lambda payload, cfg: None)
+        self.assertEqual(vm.calls.count("revert"), 4)  # both tools ran
+        self.run_all(vm)
+        self.assertEqual(vm.calls.count("revert"), 4)  # neither ran again for the same Run all
+
+    def test_i6_an_approval_in_the_future_is_not_ready(self):
+        item = sq.QueueItem(id="a", tool="t", state="approved", approved_at=(NOW + timedelta(hours=1)).isoformat())
+        self.assertFalse(sq.run_ready(item, NOW))
+
+    def test_i7_claude_failing_stops_the_batch_without_a_verdict(self):
+        self.item("q1")
+        self.item("q2", tool="jq")
+        vm = FakeVm()
+
+        def limit(*a, **k):
+            raise RuntimeError("claude exited 1: usage limit reached")
+        self.run_all(vm, claude=limit)
+        self.assertEqual(vm.calls.count("revert"), 2)  # q2 never started
+        self.assertEqual([k for k, _ in self.notices], ["error"])
+        self.assertIn("usage limit", self.notices[0][1]["text"])
+        self.assertEqual(self.sent, [])
+
+    def test_i10_parallel_steps_get_different_numbers(self):
+        import threading
+        import time
+        self.cfg["SANDBOX_MAX_STEPS"] = "20"
+        self.active()
+        vm = FakeVm()
+        real = sandbox.read_active
+
+        def slow_read(cfg):
+            data = real(cfg)
+            time.sleep(0.05)
+            return data
+        with unittest.mock.patch.object(sandbox, "read_active", slow_read):
+            threads = [threading.Thread(target=sandbox.cmd_step, args=(self.cfg, f"echo {i}", 10), kwargs={"vm": vm})
+                       for i in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(len(set(vm.numbers)), 4)
+
+    def test_i11_key_values_never_reach_reports_or_telegram(self):
+        (self.sandbox_dir / "keys.env").write_text("HIGGSFIELD_API_KEY=sekret123\n", encoding="utf-8")
+        self.item(keys=["HIGGSFIELD_API_KEY"])
+
+        def leaky(prompt, cfg, allowed, cwd=None, deny=""):
+            sandbox.cmd_step(cfg, "echo sekret123", 10, vm=vm)
+            sandbox.cmd_finish(cfg, "works", "yes", "used key sekret123")
+        vm = FakeVm()
+        self.run_all(vm, claude=leaky)
+        run_dir = next(self.results.glob("*-ripgrep*"))
+        for f in ("report.md", "steps.jsonl"):
+            self.assertNotIn("sekret123", (run_dir / f).read_text(encoding="utf-8"), f)
+        self.assertNotIn("sekret123", json.dumps(self.notices))
+        self.assertNotIn("sekret123", json.dumps(self.sent))
+
+    def test_i12_ids_with_path_parts_are_refused(self):
+        for bad in ("../x", "a/b", "a\\b", "..", ""):
+            with self.assertRaises(ValueError, msg=bad):
+                sq.QueueItem.from_dict({"id": bad, "tool": "t"})
+
+
+class ReviewFixesQueue(Queue):
+    """I-1, I-8, I-9 on the check side."""
+
+    def check_with(self, verdict="test", keys=(), red_flags=(), now=NOW):
+        def precheck(item, cfg):
+            self.prechecked.append(item.id)
+            return {"verdict": verdict, "reason": "why", "keys": list(keys), "red_flags": list(red_flags)}
+        return sandbox.cmd_check(self.cfg, now=now, precheck=precheck,
+                                 notify=lambda kind, payload, cfg: self.notices.append((kind, payload)),
+                                 start_run=lambda cfg: self.runs.append(1))
+
+    def test_i1_the_waiting_notice_shows_keys_and_red_flags(self):
+        self.queue("q1")
+        self.check_with(keys=["HIGGSFIELD_API_KEY"], red_flags=["installer pipes a script into sudo"])
+        item = self.notices[0][1]["items"][0]
+        self.assertEqual((item["keys"], item["red_flags"]), (["HIGGSFIELD_API_KEY"], ["installer pipes a script into sudo"]))
+
+    def test_i8_test_again_brings_the_notice_and_a_new_precheck_back(self):
+        self.queue("q1")
+        self.check_with()
+        item = json.loads((self.remote / "video-digest" / "test-queue" / "q1.json").read_text(encoding="utf-8"))
+        item["queued_at"] = (NOW + timedelta(days=1)).isoformat()  # re-queued by Test again
+        (self.remote / "video-digest" / "test-queue" / "q1.json").write_text(json.dumps(item), encoding="utf-8")
+        self.commit()
+        self.check_with(now=NOW + timedelta(days=1))
+        self.assertEqual(self.prechecked, ["q1", "q1"])
+        self.assertEqual(len([k for k, _ in self.notices if k == "waiting"]), 2)
+
+    def test_i9_untestable_items_are_filed_once(self):
+        self.queue("q1")
+        self.check_with(verdict="needs")
+        self.check_with(verdict="needs", now=NOW + timedelta(minutes=30))
+        filed = [p for k, p in self.notices if k == "result"]
+        self.assertEqual(len(filed), 1)
+        self.assertEqual((filed[0]["id"], filed[0]["verdict"]), ("q1", "needs"))
+        self.assertIn("why", filed[0]["summary"])
 
 
 class VmJobs(unittest.TestCase):

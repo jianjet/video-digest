@@ -26,7 +26,7 @@ const askRunAll = node({
     name: 'Ask Run All',
     parameters: {
       resource: 'message', operation: 'sendAndWait', chatId,
-      message: expr("🧪 {{ $json.body.items.length }} sandbox test(s) waiting, PC is on:\n{{ $json.body.items.map(i => '• ' + i.tool + ': ' + (i.verdict === 'test' ? 'ready to test' : i.verdict) + (i.reason ? ' (' + i.reason + ')' : '')).join('\\n') }}"),
+      message: expr("🧪 {{ $json.body.items.length }} sandbox test(s) waiting, PC is on:\n{{ $json.body.items.map(i => '• ' + i.tool + ': ' + (i.verdict === 'test' ? 'ready to test' : i.verdict) + (i.reason ? ' (' + i.reason + ')' : '') + ((i.keys || []).length ? '\\n   keys it gets: ' + i.keys.join(', ') : '') + ((i.red_flags || []).length ? '\\n   ⚠️ ' + i.red_flags.join('\\n   ⚠️ ') : '')).join('\\n') }}"),
       responseType: 'approval', chatApproval: true,
       approvalOptions: { values: { approvalType: 'double', approveLabel: '▶️ Run all', disapproveLabel: 'Not now' } },
       options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 12, resumeUnit: 'hours' } } }

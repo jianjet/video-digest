@@ -212,6 +212,13 @@ class Brain(unittest.TestCase):
             brain.cmd_propose(self.cfg, [f], root=self.home)
         self.assertEqual(Hook.received[0][1]["try_now"], [])
 
+    def test_an_id_with_path_parts_is_refused(self):
+        for bad in ("../x", "a/b", "a\b"):
+            f = self.proposal(id=bad)
+            with mock.patch("builtins.print"):
+                self.assertEqual(brain.cmd_propose(self.cfg, [f], root=self.home), 1, bad)
+        self.assertEqual(Hook.received, [])
+
     def test_bad_try_now_is_refused(self):
         for bad in ("x", [{"link": "no tool"}], [{"tool": "x" * 121}], ["Roast Room"]):
             f = self.proposal(try_now=bad)
