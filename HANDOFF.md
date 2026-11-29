@@ -28,7 +28,7 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 - Design: `docs/superpowers/specs/2026-11-29-sandbox-testing-design.md`; plan: `docs/superpowers/plans/2026-11-29-sandbox-testing.md` (Task 9, the live setup, is open).
 
 ## Next
-1. **Sandbox live setup (plan Task 9) with the owner:** SETUP.md step 7. What exists: VMware Workstation VM `sandbox` (`Documents\Virtual Machines\sandbox`, Ubuntu, 4 vCPU, 8 GB, NAT today), snapshot `clean-base`, copy/paste off, shared folders `Documents\ig-digest\inbox` and `outbox` (move under `~/video-digest/sandbox`), `vmrun.exe` in `C:\Program Files\VMware\VMware Workstation`. The other VMs, `3d-printer-store` and `jetomate-prod`, also use NAT: do not change NAT.
+1. **Sandbox live setup (plan Task 9), almost done (2026-11-30):** VM, firewall, `.env` keys, both n8n workflows (active, IGD secret on both webhooks, old approval workflow off) and the live Claude permission checks are done. Left, both waiting on the owner's go: (a) Task Scheduler entries, `sandbox.py check --logon` at logon and `sandbox.py check` every 30 min (owner said "not yet"); (b) the first real test with ripgrep: send a proposal with `try_now` ripgrep → owner taps Approve, Test in sandbox → run `sandbox.py check` by hand → Run all → `check` again starts the run → check the Telegram result, the "Tested" proposal and the report. Approving writes a real note to the Brain.
 2. YouTube test (`run --urls` with a YouTube link). Transcript titles for links show `(@instagram)` instead of the creator: cosmetic fix.
 3. Live creator-handle test (`@creator`, `--max 2`).
 4. Link the skill into Claude Code (`mklink /J`, SETUP step 3) so `/video-digest` works in any session.
