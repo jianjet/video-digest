@@ -29,6 +29,8 @@ DEFAULTS = {
     "SANDBOX_MAX_STEPS": "25",         # commands per test
     "SANDBOX_MAX_MINUTES": "30",       # minutes per test
     "PROXY_PORT": "3128",              # the filtering proxy, on the host-only adapter
+    "HOSTONLY_IP": "",                 # this PC's address on the VM's host-only network (VMnet1); the proxy binds there
+    "RESULTS_DIR": "",                 # default: <output folder>/test-results
 }
 ENGINES = ("sensevoice", "qwen3")
 REPO_ENV = Path(__file__).resolve().parents[3] / ".env"  # scripts -> video-digest -> skills -> repo root; tests set None

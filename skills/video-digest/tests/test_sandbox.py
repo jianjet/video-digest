@@ -305,6 +305,187 @@ class Agent(unittest.TestCase):
         self.assertEqual(listed, [str(root / "kept.txt")])
 
 
+class FakeVm:
+    """Stands in for sandbox_vm.Vm: answers shell steps, screenshots and records, counts reverts."""
+
+    def __init__(self, mode="hostonly", ready=True):
+        self.mode, self.ready, self.calls, self.jobs = mode, ready, [], []
+
+    def network_mode(self):
+        return self.mode
+
+    def revert(self):
+        self.calls.append("revert")
+
+    def start(self):
+        self.calls.append("start")
+
+    def stop(self):
+        self.calls.append("stop")
+
+    def wait_ready(self, timeout=180):
+        return self.ready
+
+    def run_job(self, job, n, request, timeout):
+        self.jobs.append(request)
+        if request["kind"] == "record":
+            before = sum(1 for r in self.jobs if r["kind"] == "record") == 1
+            return {"packages": {"apt": ["base 1"] + ([] if before else ["ripgrep 14"]), "pip": [], "npm": [], "snap": []},
+                    "files": [["/etc/a", 1, 1]] + ([] if before else [["/usr/bin/rg", 9, 2]]),
+                    "processes": ["root init /sbin/init"] + ([] if before else ["tester rgd rgd --serve"])}
+        if request["kind"] == "shell":
+            return {"exit": 0, "stdout": f"ran {request['cmd']}", "stderr": "", "seconds": 0.1}
+        if request["kind"] == "screenshot":
+            return {"error": "screenshot failed"}
+        return {"ok": True}
+
+
+class FakeProxy:
+    def __init__(self, log_path):
+        self.log_path = Path(log_path)
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.write_text(json.dumps({"host": "github.com", "allowed": True}) + "\n"
+                                 + json.dumps({"host": "192.168.1.1", "allowed": False}) + "\n", encoding="utf-8")
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        base = Path(self._dir.name)
+        self.sandbox_dir, self.results = base / "sandbox", base / "results"
+        clone = self.sandbox_dir / "brain-queue"
+        (clone / "video-digest" / "test-queue").mkdir(parents=True)
+        (clone / "Topics" / "ai").mkdir(parents=True)
+        (clone / "Topics" / "ai" / "cli-tools.md").write_text(
+            "# CLI tools\nTools for the terminal.\n\n## ripgrep\n- What: fast search\n- Worth trying: try now\n\n## jq\n- What: JSON\n",
+            encoding="utf-8")
+        git(clone, "init", "-q")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "x")
+        self.clone = clone
+        self.cfg = {**vd_config.DEFAULTS, "SANDBOX_DIR": str(self.sandbox_dir), "RESULTS_DIR": str(self.results),
+                    "HOSTONLY_IP": "192.168.56.1", "SANDBOX_MAX_STEPS": "3", "BRAIN_REPO_URL": ""}
+        self.notices, self.sent = [], []
+
+    def item(self, qid="q1", tool="ripgrep", verdict="test", keys=(), claude_tool=False):
+        item = {"id": qid, "tool": tool, "link": "https://github.com/BurntSushi/ripgrep", "source": "reel @ 00:10",
+                "claim": "searches fast", "install_hints": "apt install ripgrep", "state": "approved",
+                "approved_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()}
+        (self.clone / "video-digest" / "test-queue" / f"{qid}.json").write_text(json.dumps(item), encoding="utf-8")
+        sq.write_state(self.sandbox_dir / "state", qid, {"notified_at": None, "precheck": {
+            "verdict": verdict, "reason": "", "keys": list(keys), "claude_tool": claude_tool, "plan": ["install", "search"]}})
+
+    def run_all(self, vm, claude=None):
+        def default_claude(prompt, cfg, allowed, cwd=None):
+            sandbox.cmd_step(cfg, "sudo apt-get install -y ripgrep", 60, vm=vm)
+            sandbox.cmd_step(cfg, "rg --version", 60, vm=vm)
+            sandbox.cmd_finish(cfg, "works", "yes", "installs from apt and searches as claimed")
+            return "done"
+        return sandbox.cmd_run(self.cfg, vm=vm, start_proxy=lambda cfg, log: FakeProxy(log),
+                               claude=claude or default_claude,
+                               notify=lambda kind, payload, cfg: self.notices.append((kind, payload)),
+                               send=lambda payload, cfg: self.sent.append(payload))
+
+    def test_precheck_reads_claudes_json(self):
+        reply = 'Looked it up.\n```json\n{"verdict": "test", "reason": "official repo", "keys": [], ' \
+                '"claude_tool": false, "red_flags": [], "plan": ["apt install ripgrep"]}\n```'
+        got = sandbox.precheck(sq.QueueItem(id="a", tool="ripgrep"), self.cfg, claude=lambda *a, **k: reply)
+        self.assertEqual((got["verdict"], got["plan"]), ("test", ["apt install ripgrep"]))
+
+    def test_precheck_without_json_needs_a_look(self):
+        got = sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=lambda *a, **k: "no idea")
+        self.assertEqual(got["verdict"], "needs")
+        self.assertIn("pre-check failed", got["reason"])
+
+    def test_a_missing_key_needs_it_and_starts_no_vm(self):
+        self.item(keys=["HIGGSFIELD_API_KEY"])
+        vm = FakeVm()
+        self.run_all(vm)
+        self.assertEqual(vm.calls, [])
+        self.assertEqual(self.notices[0][0], "result")
+        self.assertEqual(self.notices[0][1]["verdict"], "needs")
+        self.assertIn("HIGGSFIELD_API_KEY", self.notices[0][1]["summary"])
+
+    def test_a_vm_on_nat_stops_everything_before_revert(self):
+        self.item()
+        vm = FakeVm(mode="nat")
+        self.assertEqual(self.run_all(vm), 1)
+        self.assertEqual(vm.calls, [])
+        self.assertEqual(self.notices[0][0], "error")
+
+    def test_a_full_test(self):
+        self.item()
+        vm = FakeVm()
+        self.assertEqual(self.run_all(vm), 0)
+        self.assertEqual(vm.calls.count("revert"), 2)  # clean before, clean after
+        kind, payload = self.notices[-1]
+        self.assertEqual((kind, payload["verdict"], payload["claim"]), ("result", "works", "yes"))
+        self.assertIn("github.com", payload["addresses"])
+        self.assertIn("192.168.1.1", payload["refused"])
+        self.assertTrue(any("rgd" in o for o in payload["oddities"]))  # a process left running
+        report = next(self.results.glob("*-ripgrep/report.md")).read_text(encoding="utf-8")
+        self.assertIn("ripgrep 14", report)  # package installed, from the before/after diff
+        self.assertIn("rg --version", report)
+        proposal = self.sent[0]
+        self.assertEqual((proposal["action"], proposal["path"]), ("update", "Topics/ai/cli-tools.md"))
+        section = proposal["content"].split("## ripgrep")[1].split("## jq")[0]
+        self.assertIn("- Tested", section)
+        self.assertEqual(len(proposal["base_sha"]), 40)
+
+    def test_the_vm_not_answering_ends_that_tool_and_goes_on(self):
+        self.item("q1")
+        self.item("q2", tool="jq")
+        vm = FakeVm(ready=False)
+        self.run_all(vm)
+        results = [p for k, p in self.notices if k == "result"]
+        self.assertEqual([(r["tool"], r["verdict"]) for r in results], [("ripgrep", "broken"), ("jq", "broken")])
+        self.assertIn("VM not answering", results[0]["summary"])
+        self.assertEqual(vm.calls.count("revert"), 4)
+
+    def test_the_step_cap(self):
+        self.item()
+        vm = FakeVm()
+        caps = []
+
+        def greedy(prompt, cfg, allowed, cwd=None):
+            for _ in range(5):
+                caps.append(sandbox.cmd_step(cfg, "echo", 10, vm=vm))
+            sandbox.cmd_finish(cfg, "partly", "unknown", "ran out of steps")
+        self.run_all(vm, claude=greedy)
+        self.assertEqual([c.get("error") for c in caps], [None, None, None, "cap", "cap"])
+
+    def test_a_step_with_no_test_running_answers_an_error(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with unittest.mock.patch.object(vd_config, "load", return_value=self.cfg), contextlib.redirect_stdout(out):
+            self.assertEqual(sandbox.main(["step", "--cmd", "echo hi"]), 1)
+        self.assertEqual(json.loads(out.getvalue()), {"error": "no sandbox test is running"})
+
+    def test_wait_login(self):
+        self.item()
+        control = self.clone / "video-digest" / "test-queue" / "control"
+        sandbox.write_active(self.cfg, {"id": "q1", "tool": "ripgrep", "job": "j", "steps": 0, "run_dir": str(self.results)})
+        polls = []
+
+        def answer_on_second_poll(seconds):
+            polls.append(seconds)
+            if len(polls) == 2:
+                control.mkdir(parents=True, exist_ok=True)
+                (control / "q1.json").write_text('{"answer": "continue"}', encoding="utf-8")
+        got = sandbox.cmd_wait_login(self.cfg, "ripgrep", notify=lambda *a: self.notices.append(a),
+                                     sleep=answer_on_second_poll, limit=60)
+        self.assertEqual(got, "continue")
+        self.assertEqual(self.notices[0][0], "login")
+        self.assertEqual(sandbox.cmd_wait_login(self.cfg, "ripgrep", notify=lambda *a: None, sleep=lambda s: None,
+                                                limit=0, control_name="none"), "timeout")
+
+
 class VmJobs(unittest.TestCase):
     def setUp(self):
         import sandbox_vm
