@@ -37,6 +37,7 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 ## Later
 - **Remote mode** (analyse with the PC off: Oracle server + Pi download relay + private `video-digest-data` repo): design in `docs/superpowers/specs/2026-11-29-remote-mode-design.md`, on hold. Open: accept more than video links (lists, post text); clarify with the owner first.
 - **Catch-all router VM for the sandbox:** if many tools come back "needs direct internet" (they ignore the proxy setting), add a tiny router VM between the sandbox and the internet so every connection goes through the filter, not only the ones that read the proxy setting.
+- **A second, testing-only Claude account for the sandbox** (instead of or beside `VM_ANTHROPIC_KEY`): flat-price testing of heavy Claude skills (the Roast Room demo cost about $9 per run on the API) and testable claude.ai skills. Needs an option `VM_CLAUDE_LOGIN=pause|snapshot`: `pause` asks the owner to sign in in the VM window on every Claude-tool test (the VM is wiped after each); `snapshot` signs in once inside `clean-base`, so every later tool under test can read that throwaway login. Check Anthropic's terms on a second personal subscription first. Owner's call (2026-11-30): API key for now.
 
 ## Rules
 - Spare Instagram account only; never the main one.
