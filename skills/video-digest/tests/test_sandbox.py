@@ -739,6 +739,13 @@ class VmJobs(unittest.TestCase):
         t.start()
         return t
 
+    def test_only_the_sandbox_vm_can_be_driven(self):
+        base = Path(self._dir.name)
+        for other in (base / "jetomate-prod" / "jetomate-prod.vmx", base / "3d-printer-store" / "3d-printer-store.vmx",
+                      base / "jetomate-prod" / "sandbox.vmx", base / "x.vmx"):
+            with self.assertRaises(ValueError, msg=str(other)):
+                self.sv.Vm("vmrun.exe", other, self.inbox, self.outbox, runner=lambda cmd: None)
+
     def test_vmrun_arguments(self):
         self.vm.revert()
         self.vm.start()

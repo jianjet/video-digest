@@ -284,10 +284,10 @@ def unique_dir(base, name):
 
 
 def cmd_step(cfg, cmd, timeout=300, vm=None):
-    vm = vm or make_vm(cfg)
     n, active = claim(cfg, step=True)
     if n is None:
         return {"error": "cap", "note": "step or time cap reached: call finish with what you have"}
+    vm = vm or make_vm(cfg)
     deadline = active.get("deadline")
     if deadline:
         timeout = max(10, min(timeout, int(deadline - time.time())))
@@ -702,7 +702,7 @@ def main(argv=None):
             result = {"answer": cmd_wait_login(cfg, a.tool)}
         else:
             result = cmd_finish(cfg, a.verdict, a.claim, a.summary)
-    except RuntimeError as exc:  # Claude reads the answer: one JSON line, never a traceback
+    except (RuntimeError, ValueError) as exc:  # Claude reads the answer: one JSON line, never a traceback
         print(json.dumps({"error": str(exc)}))
         return 1
     print(json.dumps(result, ensure_ascii=False))

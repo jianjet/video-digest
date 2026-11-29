@@ -20,6 +20,8 @@ HEARTBEAT = "agent-alive"
 FRESH = 10  # seconds: the agent touches its heartbeat every 5
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NET_RE = re.compile(r'^\s*ethernet0\.connectionType\s*=\s*"([^"]*)"', re.M)
+SANDBOX_VMX = "sandbox.vmx"          # the only VM this code may ever revert, start, stop or talk to
+FORBIDDEN_VMS = ("jetomate-prod",)   # the owner's production VM: refused even if a path is mistyped
 
 
 def run_quiet(cmd):
@@ -29,7 +31,11 @@ def run_quiet(cmd):
 
 class Vm:
     def __init__(self, vmrun, vmx, inbox, outbox, runner=run_quiet):
-        self.vmrun, self.vmx = str(vmrun), Path(vmx)
+        vmx = Path(vmx)
+        if vmx.name.lower() != SANDBOX_VMX or any(f in part.lower() for part in vmx.parts for f in FORBIDDEN_VMS):
+            raise ValueError(f"refusing to drive {vmx}: only a VM whose settings file is {SANDBOX_VMX} "
+                             "(and not the production VM) may be used for sandbox tests")
+        self.vmrun, self.vmx = str(vmrun), vmx
         self.inbox, self.outbox = Path(inbox), Path(outbox)
         self.runner = runner
 
