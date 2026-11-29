@@ -43,6 +43,20 @@ LOGIN_POLL = 15        # seconds between looks at the Continue / Stop answer
 LOGIN_LIMIT = 30 * 60  # then the test ends with "needs login"
 SHOW = 8000            # characters of a step's output shown to Claude (all of it goes to the report)
 ODD_PREFIXES = ("/etc/", "/root/", "/home/")
+# Ubuntu's own housekeeping, seen in every test (first live run, 2026-11-30): left out of "changed" and "odd".
+NOISE_PROCS = {"packagekitd", "upowerd", "fwupd", "update-notifier", "localsearch-3", "gvfsd-metadata",
+               "dconf-service", "evolution-addre", "evolution-calen", "evolution-sourc", "evolution-alarm",
+               "goa-daemon", "goa-identity-se"}
+NOISE_FILE_PARTS = ("/.local/share/gvfs-metadata/", "/.local/share/evolution/", "/.local/share/nautilus/",
+                    "/.local/share/recently-used.xbel", "/.config/ibus/", "/.config/gtk-3.0/bookmarks", "/.cache/")
+NOISE_FILE_PREFIXES = ("/etc/cups/subscriptions.conf", "/var/lib/upower/", "/var/lib/update-notifier/",
+                       "/var/lib/apt/periodic/", "/var/lib/ubuntu-advantage/", "/var/lib/containerd/",
+                       "/var/lib/snapd/", "/var/lib/PackageKit/")
+SETTLE_POLL = 10   # seconds between "before" records while the VM's desktop finishes starting
+SETTLE_TRIES = 12  # then the last record is used anyway
+TG_ODD = 5         # "odd" lines in the Telegram result; the report keeps all of them
+TG_SUMMARY = 1500  # characters of the summary in Telegram (its limit is 4096 for the whole message)
+TG_SPECIAL = re.compile(r"([_*`\[])")  # what Telegram's Markdown reads as formatting
 KEY_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 PNG_NAME = re.compile(r"^\d{1,6}\.png$")
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -91,9 +105,26 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40] or "tool"
 
 
+def tg_safe(value, key=None):
+    """Text for a Telegram Markdown message: _ * ` [ escaped so a tool name or a summary cannot break the message.
+    Ids are left alone: n8n uses them as file names in the Brain repo."""
+    if isinstance(value, str):
+        return value if key == "id" else TG_SPECIAL.sub(r"\\\1", value)
+    if isinstance(value, list):
+        return [tg_safe(v, key) for v in value]
+    if isinstance(value, dict):
+        return {k: tg_safe(v, k) for k, v in value.items()}
+    return value
+
+
 def notify(kind, payload, cfg):
     """One message to the sandbox workflow in n8n, which turns it into Telegram text and buttons."""
-    return brain.send({"kind": kind, **payload}, cfg.get("SANDBOX_WEBHOOK_URL"), cfg.get("IGDIGEST_SECRET"))
+    return brain.send({"kind": kind, **tg_safe(payload)}, cfg.get("SANDBOX_WEBHOOK_URL"), cfg.get("IGDIGEST_SECRET"))
+
+
+def local_day(now, tz=None):
+    """The date on this PC's clock (folder names), not UTC's: 03:45 on the 30th in Malaysia is the 29th in UTC."""
+    return f"{now.astimezone(tz):%Y-%m-%d}"
 
 
 def send_proposal(payload, cfg):
@@ -417,15 +448,44 @@ def start_proxy(cfg, log_path):
     return Handle()
 
 
+def noise_process(line):
+    """A kernel thread ([kworker/...]) or an Ubuntu service that starts on demand: never the tool's doing."""
+    parts = str(line).split(None, 2)
+    return len(parts) < 2 or parts[1] in NOISE_PROCS or (len(parts) == 3 and parts[2].startswith("["))
+
+
+def noise_file(path):
+    return str(path).startswith(NOISE_FILE_PREFIXES) or any(p in str(path) for p in NOISE_FILE_PARTS)
+
+
+def steady(record):
+    return {p for p in record.get("processes", []) if not noise_process(p)}
+
+
+def settled_record(cfg, vm):
+    """The "before" record, once the VM's desktop has finished starting: the first record whose processes match the
+    one before it. Taken too early, every desktop program shows up as left running by the tool."""
+    last, _, _ = request(cfg, vm, {"kind": "record"}, 600)
+    for _ in range(SETTLE_TRIES):
+        time.sleep(SETTLE_POLL)
+        now, _, _ = request(cfg, vm, {"kind": "record"}, 600)
+        if steady(now) == steady(last):
+            return now
+        last = now
+    return last
+
+
 def diff(before, after):
-    out = {"packages": {}, "files": [], "processes": []}
+    out = {"packages": {}, "files": [], "processes": [], "noise": 0}
     for manager in ("apt", "pip", "npm", "snap"):
         new = sorted(set(after.get("packages", {}).get(manager, [])) - set(before.get("packages", {}).get(manager, [])))
         if new:
             out["packages"][manager] = new
     seen = {tuple(f) for f in before.get("files", [])}
-    out["files"] = [f[0] for f in after.get("files", []) if tuple(f) not in seen]
-    out["processes"] = sorted(set(after.get("processes", [])) - set(before.get("processes", [])))
+    changed = [f[0] for f in after.get("files", []) if tuple(f) not in seen]
+    out["files"] = [f for f in changed if not noise_file(f)]
+    out["noise"] = len(changed) - len(out["files"])
+    out["processes"] = sorted(steady(after) - steady(before))
     return out
 
 
@@ -462,7 +522,8 @@ def write_report(run_dir, item, pre, finish, changes, allowed, refused, odd):
         pass
     lines = [f"# Sandbox test: {item.tool}", "",
              f"- Verdict: **{finish['verdict']}** · did what the reel claimed: **{finish['claim']}**",
-             f"- Summary: {finish['summary']}", f"- Source: {item.source} · {item.link}",
+             f"- Summary: {finish['summary']}",
+             f"- Source: {' · '.join(dict.fromkeys(s for s in (item.source, item.link) if s)) or 'not given'}",
              f"- Reel's claim: {item.claim}", "", "## Pre-check", f"- {pre.get('reason', '')}"]
     lines += [f"- Red flag: {r}" for r in pre.get("red_flags", [])]
     lines += ["", "## Plan"] + [f"1. {p}" for p in pre.get("plan", [])]
@@ -479,6 +540,8 @@ def write_report(run_dir, item, pre, finish, changes, allowed, refused, odd):
     if len(changes["files"]) > 200:
         lines.append(f"- … {len(changes['files']) - 200} more files")
     lines += [f"- process: {p}" for p in changes["processes"]]
+    if changes.get("noise"):
+        lines.append(f"- ({changes['noise']} routine Ubuntu desktop and system files left out)")
     lines += ["", "## Network", f"- reached: {', '.join(allowed) or 'nothing'}",
               f"- refused: {', '.join(refused) or 'nothing'}", "", "## Odd"] + [f"- {o}" for o in odd or ["nothing"]]
     (run_dir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -519,9 +582,11 @@ def finish_tool(cfg, item, pre, finish, run_dir, changes, notify, send, day):
     odd = redact(oddities(changes, refused), secrets)
     run_dir.mkdir(parents=True, exist_ok=True)
     write_report(run_dir, item, pre, finish, changes, allowed, refused, odd)
+    short = odd[:TG_ODD] + ([f"… and {len(odd) - TG_ODD} more in the report"] if len(odd) > TG_ODD else [])
+    summary = finish["summary"] if len(finish["summary"]) <= TG_SUMMARY else finish["summary"][:TG_SUMMARY] + " …"
     try:
-        notify("result", {"id": item.id, "tool": item.tool, **finish, "addresses": allowed, "refused": refused,
-                          "oddities": odd, "report": str(run_dir)}, cfg)
+        notify("result", {"id": item.id, "tool": item.tool, **finish, "summary": summary, "addresses": allowed,
+                          "refused": refused, "oddities": short, "report": str(run_dir)}, cfg)
     except Exception as exc:  # the report is on disk; one lost message must not stop the batch
         log(f"{item.tool}: result not sent to Telegram: {exc}")
     if finish["verdict"] in ("works", "partly", "broken"):
@@ -558,7 +623,7 @@ def safe_notify(notify, kind, payload, cfg):
 
 def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=notify, send=send_proposal, now=None):
     now = now or datetime.now(timezone.utc)
-    day = f"{now:%Y-%m-%d}"
+    day = local_day(now)
     sq.sync_clone(clone_dir(cfg), cfg.get("BRAIN_REPO_URL"))
     items, _ = sq.load_queue(clone_dir(cfg))
     state_dir = sandbox_dir(cfg) / "state"
@@ -601,7 +666,7 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
             if not vm.wait_ready():
                 problem = "VM not answering: the sandbox agent never started; nothing was tested"
             else:
-                before, _, _ = request(cfg, vm, {"kind": "record"}, 600)
+                before = settled_record(cfg, vm)
                 for name in needed:
                     _, n, active = request(cfg, vm, {"kind": "put-secret", "name": name, "value": source[name]}, 60)
                     forget_request(cfg, active["job"], n)

@@ -353,7 +353,7 @@ class FakeVm:
         self.job_names.append(job)
         self.numbers.append(n)
         if request["kind"] == "record":
-            before = sum(1 for r in self.jobs if r["kind"] == "record") == 1
+            before = not any(r["kind"] == "shell" for r in self.jobs)
             return {"packages": {"apt": ["base 1"] + ([] if before else ["ripgrep 14"]), "pip": [], "npm": [], "snap": []},
                     "files": [["/etc/a", 1, 1]] + ([] if before else [["/usr/bin/rg", 9, 2]]),
                     "processes": ["root init /sbin/init"] + ([] if before else ["tester rgd rgd --serve"])}
@@ -395,6 +395,9 @@ class Run(unittest.TestCase):
         self.cfg = {**vd_config.DEFAULTS, "SANDBOX_DIR": str(self.sandbox_dir), "RESULTS_DIR": str(self.results),
                     "HOSTONLY_IP": "192.168.56.1", "SANDBOX_MAX_STEPS": "3", "BRAIN_REPO_URL": ""}
         self.notices, self.sent = [], []
+        patcher = unittest.mock.patch.object(sandbox, "SETTLE_POLL", 0)  # no 10 s wait for the fake VM's desktop
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def item(self, qid="q1", tool="ripgrep", verdict="test", keys=(), claude_tool=False):
         item = {"id": qid, "tool": tool, "link": "https://github.com/BurntSushi/ripgrep", "source": "reel @ 00:10",
@@ -508,6 +511,93 @@ class Run(unittest.TestCase):
         self.assertEqual(self.notices[0][0], "login")
         self.assertEqual(sandbox.cmd_wait_login(self.cfg, "ripgrep", notify=lambda *a: None, sleep=lambda s: None,
                                                 limit=0, control_name="none"), "timeout")
+
+
+class BootingVm(FakeVm):
+    """The desktop is still starting at the first record: gnome-shell only shows up from the second one."""
+
+    def run_job(self, job, n, request, timeout):
+        got = super().run_job(job, n, request, timeout)
+        if request["kind"] == "record" and sum(1 for r in self.jobs if r["kind"] == "record") > 1:
+            got["processes"] = got["processes"] + ["tester gnome-shell /usr/bin/gnome-shell"]
+        return got
+
+
+class FirstLiveRun(Run):
+    """What the first real test (ripgrep, 2026-11-30) showed: a lost Telegram result and a noisy odd list."""
+
+    def test_kernel_threads_and_desktop_housekeeping_are_not_changes(self):
+        before = {"packages": {}, "files": [], "processes": ["root init /sbin/init"]}
+        after = {"packages": {}, "processes": [
+            "root init /sbin/init", "root     kworker/0:0-cgr [kworker/0:0-cgroup_release]",
+            "root packagekitd /usr/libexec/packagekitd", "tester rgd rgd --serve"],
+            "files": [["/home/tester/.local/share/gvfs-metadata/root", 1, 1], ["/var/lib/upower/history.dat", 1, 1],
+                      ["/etc/cups/subscriptions.conf", 1, 1], ["/home/tester/.bashrc", 1, 1]]}
+        changes = sandbox.diff(before, after)
+        self.assertEqual(changes["processes"], ["tester rgd rgd --serve"])
+        self.assertEqual(changes["files"], ["/home/tester/.bashrc"])
+        self.assertEqual(changes["noise"], 3)
+
+    def test_the_before_record_waits_for_the_desktop(self):
+        self.item()
+        self.run_all(BootingVm())
+        odd = self.notices[-1][1]["oddities"]
+        self.assertFalse(any("gnome-shell" in o for o in odd), odd)
+        self.assertTrue(any("rgd" in o for o in odd))  # what the tool left running is still reported
+
+    def test_the_telegram_result_is_short_and_cannot_break_telegram_formatting(self):
+        self.item()
+        many = ["tester svc_%d svc_%d --run" % (i, i) for i in range(30)]
+
+        def lots_left_running(prompt, cfg, allowed, cwd=None, **kw):
+            sandbox.cmd_step(cfg, "true", 60, vm=vm)
+            sandbox.cmd_finish(cfg, "works", "yes", "EXPORT_SYMBOL_GPL counts match *exactly* " + "x" * 3000)
+        vm = FakeVm()
+        real = vm.run_job
+
+        def run_job(job, n, request, timeout):
+            got = real(job, n, request, timeout)
+            if request["kind"] == "record" and any(r["kind"] == "shell" for r in vm.jobs):
+                got["processes"] = got["processes"] + many
+            return got
+        vm.run_job = run_job
+        self.run_all(vm, claude=lots_left_running)
+        kind, payload = self.notices[-1]
+        self.assertEqual(kind, "result")
+        self.assertLessEqual(len(payload["oddities"]), 6)
+        self.assertIn("more in the report", payload["oddities"][-1])
+        self.assertLess(len(payload["summary"]), 1600)
+        self.assertEqual(payload["id"], "q1")
+        report = next(self.results.glob("*-ripgrep/report.md")).read_text(encoding="utf-8")
+        self.assertEqual(report.count("svc_"), 2 * 30 * 2)  # the report keeps all of them, unescaped (changed + odd)
+
+    def test_ids_are_never_escaped(self):
+        sent = []
+        with unittest.mock.patch.object(sandbox.brain, "send", lambda payload, url, secret: sent.append(payload)):
+            sandbox.notify("waiting", {"items": [{"id": "2026_x", "tool": "my_tool", "reason": "a_b"}]}, self.cfg)
+            sandbox.notify("result", {"id": "q_1", "summary": "EXPORT_SYMBOL_GPL *exactly* [x] `rg`", "verdict": "works",
+                                      "oddities": ["kworker [x]"]}, self.cfg)
+        item = sent[0]["items"][0]
+        self.assertEqual((item["id"], item["tool"], item["reason"]), ("2026_x", "my\\_tool", "a\\_b"))
+        self.assertEqual(sent[1]["id"], "q_1")
+        self.assertEqual(sent[1]["summary"], "EXPORT\\_SYMBOL\\_GPL \\*exactly\\* \\[x] \\`rg\\`")
+        self.assertEqual(sent[1]["oddities"], ["kworker \\[x]"])
+        self.assertEqual(sent[1]["kind"], "result")
+
+    def test_folders_are_named_by_the_local_day(self):
+        utc_evening = datetime(2026, 11, 29, 19, 43, tzinfo=timezone.utc)
+        self.assertEqual(sandbox.local_day(utc_evening, tz=timezone(timedelta(hours=8))), "2026-11-30")
+
+    def test_the_source_line_names_a_link_once(self):
+        self.item()
+        path = self.clone / "video-digest" / "test-queue" / "q1.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["source"] = data["link"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_all(FakeVm())
+        report = next(self.results.glob("*-ripgrep/report.md")).read_text(encoding="utf-8")
+        source_line = next(ln for ln in report.splitlines() if ln.startswith("- Source:"))
+        self.assertEqual(source_line, "- Source: https://github.com/BurntSushi/ripgrep")
 
 
 class ReviewFixesRun(Run):
