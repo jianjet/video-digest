@@ -549,6 +549,21 @@ def write_report(run_dir, item, pre, finish, changes, allowed, refused, odd):
     (run_dir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def short_text(text, limit):
+    """text, or as many whole sentences as fit in limit (whole words and " …" when no sentence ends in time)."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = cut.rfind(". ")
+    if end >= limit // 2:
+        return cut[:end + 1]
+    body = text[:limit - 2]
+    if text[limit - 2] != " ":  # the cut fell inside a word: drop that word
+        body = body.rsplit(" ", 1)[0]
+    return body.rstrip() + " …"
+
+
 def tested_line(finish, day):
     return f"- Tested {day} in the sandbox: {finish['verdict']}; did what the reel claimed: {finish['claim']}. " \
            f"{finish['summary']}"
@@ -569,9 +584,11 @@ def brain_update(cfg, item, finish, day):
             end -= 1
         lines.insert(end, tested_line(finish, day))
         title = next((ln[2:].strip() for ln in lines if ln.startswith("# ")), note.stem)
+        head = f"Sandbox test of {item.tool}: {finish['verdict']}.\n"
         proposal = {"action": "update", "path": note.relative_to(clone).as_posix(), "title": title,
-                    "summary": f"Sandbox test of {item.tool}: {finish['verdict']}.\n{finish['summary'][:300]}",
-                    "content": "\n".join(lines) + "\n", "sources": [s for s in (item.source, item.link) if s],
+                    "summary": head + short_text(finish["summary"], brain.MAX_SUMMARY - len(head)),
+                    "content": "\n".join(lines) + "\n",
+                    "sources": list(dict.fromkeys(s for s in (item.source, item.link) if s)),
                     "id": f"{day}-tested-{slug(item.tool)}"}
         return brain.check(proposal, "Topics", clone)
     return None
@@ -585,7 +602,7 @@ def finish_tool(cfg, item, pre, finish, run_dir, changes, notify, send, day):
     run_dir.mkdir(parents=True, exist_ok=True)
     write_report(run_dir, item, pre, finish, changes, allowed, refused, odd)
     short = odd[:TG_ODD] + ([f"… and {len(odd) - TG_ODD} more in the report"] if len(odd) > TG_ODD else [])
-    summary = finish["summary"] if len(finish["summary"]) <= TG_SUMMARY else finish["summary"][:TG_SUMMARY] + " …"
+    summary = short_text(finish["summary"], TG_SUMMARY)
     try:
         notify("result", {"id": item.id, "tool": item.tool, **finish, "summary": summary, "addresses": allowed,
                           "refused": refused, "oddities": short, "report": str(run_dir)}, cfg)

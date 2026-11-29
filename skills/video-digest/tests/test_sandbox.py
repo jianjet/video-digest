@@ -594,6 +594,37 @@ class FirstLiveRun(Run):
         utc_evening = datetime(2026, 11, 29, 19, 43, tzinfo=timezone.utc)
         self.assertEqual(sandbox.local_day(utc_evening, tz=timezone(timedelta(hours=8))), "2026-11-30")
 
+    def make_tested_proposal(self, summary, same_source=False):
+        self.item()
+        if same_source:
+            path = self.clone / "video-digest" / "test-queue" / "q1.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["source"] = data["link"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+        def claude(prompt, cfg, allowed, cwd=None, **kw):
+            sandbox.cmd_finish(cfg, "works", "yes", summary)
+        self.run_all(FakeVm(), claude=claude)
+        return self.sent[0]
+
+    def test_the_tested_proposal_keeps_a_400_character_summary_whole(self):
+        summary = "apt installed rg 15.1.0. " * 15 + "On a tiny 5-file folder grep was faster."
+        proposal = self.make_tested_proposal(summary)
+        self.assertTrue(proposal["summary"].endswith("On a tiny 5-file folder grep was faster."))
+
+    def test_a_very_long_summary_is_cut_at_the_end_of_a_sentence(self):
+        proposal = self.make_tested_proposal("Sentence number one is here. " * 100)
+        self.assertLessEqual(len(proposal["summary"]), 1500)
+        self.assertTrue(proposal["summary"].endswith("is here."), proposal["summary"][-40:])
+
+    def test_the_tested_proposal_lists_a_link_once(self):
+        proposal = self.make_tested_proposal("works.", same_source=True)
+        self.assertEqual(proposal["sources"], ["https://github.com/BurntSushi/ripgrep"])
+
+    def test_short_text_never_cuts_a_word(self):
+        self.assertEqual(sandbox.short_text("one two three four", 9), "one two …")
+        self.assertEqual(sandbox.short_text("short", 9), "short")
+
     def test_the_source_line_names_a_link_once(self):
         self.item()
         path = self.clone / "video-digest" / "test-queue" / "q1.json"
