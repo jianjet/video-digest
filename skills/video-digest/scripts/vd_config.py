@@ -18,6 +18,17 @@ DEFAULTS = {
     "BRAIN_PATH": "",                  # the Topics folder inside the vault, e.g. C:/Users/<you>/Documents/Brain/Topics
     "N8N_WEBHOOK_URL": "",             # https://<your-n8n-domain>/webhook/video-digest/propose
     "IGDIGEST_SECRET": "",             # the X-IGD-Secret header value
+    # sandbox testing (sandbox.py)
+    "VMRUN": r"C:\Program Files\VMware\VMware Workstation\vmrun.exe",
+    "VM_VMX": "",                      # the sandbox VM's .vmx file
+    "SANDBOX_DIR": "",                 # default: <output folder>/sandbox (queue clone, state, inbox, outbox, keys.env)
+    "SANDBOX_WEBHOOK_URL": "",         # https://<your-n8n-domain>/webhook/video-digest/sandbox
+    "BRAIN_REPO_URL": "",              # the Brain repo, cloned read-only for the test queue
+    "VM_ANTHROPIC_KEY": "",            # VM-only Anthropic API key with a spend cap; only for testing Claude tools
+    "SANDBOX_MODEL": "sonnet",         # the model for the pre-check and for driving a test
+    "SANDBOX_MAX_STEPS": "25",         # commands per test
+    "SANDBOX_MAX_MINUTES": "30",       # minutes per test
+    "PROXY_PORT": "3128",              # the filtering proxy, on the host-only adapter
 }
 ENGINES = ("sensevoice", "qwen3")
 REPO_ENV = Path(__file__).resolve().parents[3] / ".env"  # scripts -> video-digest -> skills -> repo root; tests set None
