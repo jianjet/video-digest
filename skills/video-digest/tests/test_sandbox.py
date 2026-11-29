@@ -299,6 +299,24 @@ class Agent(unittest.TestCase):
         self.assertEqual((Path(self._dir.name) / "secrets" / "HIGGSFIELD_API_KEY").read_text(), "k-123")
         self.assertIn("error", self.answer(2))
 
+    def test_screenshot_goes_through_the_desktop_portal(self):
+        calls = []
+
+        def fake_run(cmd, timeout, env=None):
+            calls.append(cmd)
+            if "vd_screenshot.py" in " ".join(cmd):
+                Path(cmd[-1]).write_bytes(b"\x89PNG\r\n\x1a\n")
+            return {"exit": 0, "stdout": "", "stderr": ""}
+        self.request(1, {"kind": "screenshot"})
+        with unittest.mock.patch.object(self.va, "run", fake_run), \
+                unittest.mock.patch.object(self.va, "tester_uid", lambda: 1001):
+            self.agent.poll_once()
+        self.assertEqual(self.answer(1), {"png": "1.png"})
+        self.assertTrue((self.outbox / "j1" / "1.png").read_bytes().startswith(b"\x89PNG"))
+        joined = " ".join(" ".join(c) for c in calls)
+        self.assertIn("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus", joined)
+        self.assertIn("SetPermission", joined)  # the portal permission, granted before the shot
+
     def test_file_list_skips_caches(self):
         root = Path(self._dir.name) / "root"
         (root / ".cache").mkdir(parents=True)

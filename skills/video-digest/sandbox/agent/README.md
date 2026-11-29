@@ -6,6 +6,7 @@ folder, and `vd_agent.py` writes the answer to `outbox` (protocol in `../../scri
 | File | What it is |
 |---|---|
 | `vd_agent.py` | The agent: runs commands as `tester` with the proxy set, screenshots, before/after records, secrets for one test |
+| `vd_screenshot.py` | Screenshot through the GNOME desktop portal (Ubuntu 26.04 runs Wayland only and refuses other screenshot tools) |
 | `vd-agent.service` | systemd unit that starts it at boot |
 | `setup_vm.sh` | One-time setup: proxy settings, packages, Node.js 20, user `tester`, autologin, shared folders, the service |
 

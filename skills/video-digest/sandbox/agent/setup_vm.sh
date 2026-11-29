@@ -28,7 +28,7 @@ export http_proxy="${PROXY}" https_proxy="${PROXY}"
 echo "== packages"
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y open-vm-tools open-vm-tools-desktop python3 python3-pip git curl \
-  ca-certificates xz-utils gnome-screenshot imagemagick
+  ca-certificates xz-utils python3-gi
 
 echo "== Node.js ${NODE_VERSION} from nodejs.org, checked against its published SHA-256"
 cd /tmp
@@ -47,7 +47,7 @@ echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-tester
 chmod 440 /etc/sudoers.d/90-tester
 mkdir -p /home/tester/work && chown tester:tester /home/tester/work
 
-echo "== desktop: automatic login as tester on X11 (screenshots)"
+echo "== desktop: automatic login as tester (screenshots go through the desktop portal: vd_screenshot.py)"
 GDM=/etc/gdm3/custom.conf
 if [ -f "$GDM" ]; then
   sed -i '/^AutomaticLoginEnable/d;/^AutomaticLogin=/d;/^WaylandEnable/d' "$GDM"
@@ -67,6 +67,7 @@ grep -q "fuse.vmhgfs-fuse" /etc/fstab || echo ".host:/ /mnt/hgfs fuse.vmhgfs-fus
 
 echo "== agent service"
 install -D -m 755 "${HERE}/vd_agent.py" /opt/vd-agent/vd_agent.py
+install -D -m 755 "${HERE}/vd_screenshot.py" /opt/vd-agent/vd_screenshot.py
 sed "s#PROXY_URL#${PROXY}#" "${HERE}/vd-agent.service" > /etc/systemd/system/vd-agent.service
 systemctl daemon-reload
 systemctl enable vd-agent

@@ -12,8 +12,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -24,7 +26,17 @@ SECRET_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 FILE_ROOTS = ["/home", "/etc", "/usr/local", "/opt", "/var/lib", "/srv", "/root"]
 SKIP_PARTS = {".cache", "__pycache__", "node_modules", ".npm", ".git", "proc", "sys", "dev", "hgfs"}
 SKIP_PREFIX = ("/var/lib/apt/lists", "/var/lib/dpkg", "/var/lib/systemd", "/home/tester/work")
-DISPLAY_ENV = {"DISPLAY": ":0", "XAUTHORITY": "/home/tester/.Xauthority"}
+SHOT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vd_screenshot.py")
+# GNOME on Wayland (Ubuntu 26.04) refuses screenshots from background programs; the desktop portal allows them once
+# this permission exists in tester's session. Granting it again is harmless.
+GRANT = ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
+         "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore", "SetPermission",
+         "sbssas", "screenshot", "true", "screenshot", "", "1", "yes"]
+
+
+def tester_uid():
+    import pwd
+    return pwd.getpwnam("tester").pw_uid
 
 
 def text(data):
@@ -112,15 +124,18 @@ class Agent:
             return run(self.shell_prefix + [str(req.get("cmd", ""))], float(req.get("timeout", 300)),
                        self.env(req.get("env")))
         if kind == "screenshot":
+            uid = tester_uid()
+            session = ["sudo", "-u", "tester", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                       f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"]
+            run(session + GRANT, 15)
+            tmp = os.path.join(tempfile.gettempdir(), f"vd-shot-{os.getpid()}-{n}.png")  # /tmp in the VM
+            done = run(session + ["python3", SHOT_SCRIPT, tmp], 30)
             png = folder / f"{n}.png"
-            for cmd in (["sudo", "-u", "tester", "env", *[f"{k}={v}" for k, v in DISPLAY_ENV.items()],
-                         "gnome-screenshot", "-f", str(png)],
-                        ["sudo", "-u", "tester", "env", *[f"{k}={v}" for k, v in DISPLAY_ENV.items()],
-                         "import", "-window", "root", str(png)]):
-                run(cmd, 30)
-                if png.exists():
-                    return {"png": png.name}
-            return {"error": "screenshot failed"}
+            if os.path.exists(tmp):
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.move(tmp, png)
+                return {"png": png.name}
+            return {"error": f"screenshot failed: {done.get('stderr', '')[-300:]}"}
         if kind == "record":
             return record()
         if kind == "put-secret":
