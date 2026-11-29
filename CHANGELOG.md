@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Sandbox: `check` and `run` also log to `~/video-digest/sandbox/sandbox.log` (rolled over at 1 MB), crashes included, since Task Scheduler starts them with `pythonw` and no console.
 - Sandbox: headless Claude now starts on Windows. npm's `claude.cmd` shim is followed to its `claude.exe` (never run through cmd.exe, which would re-parse the prompt); `CLAUDE_BIN` in `.env` overrides.
 - Sandbox testing: "Test in sandbox" in Telegram queues a tool; with the PC on, Claude pre-checks it, Run all starts the tests, and headless Claude drives a throwaway Ubuntu VM through `sandbox.py` (install, record packages, files, processes and network, check the reel's claim). The VM's only way out is a filtering proxy on a host-only network. Results go to Telegram, a "Tested" line proposed for the Brain note, and a full report on the PC. Proposals carry `try_now`; n8n workflows are kept as Workflow SDK sources.
 - MIT LICENSE; THIRD_PARTY_NOTICES.md keeps the MIT notice of bradautomates/claude-video (six frame functions in media_digest.py) and credits devinilabs/claude-watch (idea only). README gains How to run and linked credits; the "private repo" line is gone. Personal names and the Brain repo name removed from tracked files.

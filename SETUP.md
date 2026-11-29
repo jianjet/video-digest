@@ -67,7 +67,7 @@ Tools from reels are tried in a throwaway VM, never on this PC. Needs VMware Wor
 3. **Set up the VM once:** start the proxy (`python skills/video-digest/scripts/sandbox_proxy.py --bind <HOSTONLY_IP> --port 3128 --log %USERPROFILE%\video-digest\sandbox\setup-proxy.jsonl`), copy `skills/video-digest/sandbox/agent` into `%USERPROFILE%\video-digest\sandbox\inbox\setup`, point the VM's shared folders `inbox` and `outbox` at `%USERPROFILE%\video-digest\sandbox\inbox` and `...\outbox`, start the VM, and follow `skills/video-digest/sandbox/agent/README.md`. Check that the VM reaches a website but not your router or another VM, then shut it down and retake the snapshot `clean-base`.
 4. **Keys for tools** that need one: `%USERPROFILE%\video-digest\sandbox\keys.env`, one `NAME=value` per line (e.g. `HIGGSFIELD_API_KEY=...`). Use separate keys with a small credit limit. Never commit or send this file.
 5. **Claude tools** (skills, plugins, MCP servers) are tested with a separate Anthropic API key used only in the VM: create one in the Anthropic console with a low monthly spend limit and put it in `.env` as `VM_ANTHROPIC_KEY`.
-6. **Task Scheduler:** two triggers for `python <repo>\skills\video-digest\scripts\sandbox.py check`: at log on with `--logon`, and every 30 minutes.
+6. **Task Scheduler:** two triggers for `pythonw <repo>\skills\video-digest\scripts\sandbox.py check`: at log on with `--logon`, and every 30 minutes. Only when you are logged on, start in the repo folder. `pythonw` opens no window, so `check` and `run` also write to `~/video-digest/sandbox/sandbox.log`.
 7. **Claude Code** must be logged in on this PC; tests run it headless (`claude -p`) on your subscription.
 
 ## Rules that keep the account alive

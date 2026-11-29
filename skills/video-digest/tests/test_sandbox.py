@@ -785,6 +785,39 @@ class VmJobs(unittest.TestCase):
         self.assertTrue(self.vm.wait_ready(timeout=0.3))
 
 
+class LogFile(unittest.TestCase):
+    """Task Scheduler starts check with pythonw: no console, so the log must also land in a file."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.cfg = {"SANDBOX_DIR": str(self.dir)}
+
+    def tearDown(self):
+        sandbox.LOG_FILE = None
+
+    def test_log_lines_go_to_the_sandbox_log_with_a_time(self):
+        sandbox.LOG_FILE = self.dir / "sandbox.log"
+        sandbox.log("hello")
+        line = sandbox.LOG_FILE.read_text(encoding="utf-8").strip()
+        self.assertTrue(line.endswith("hello"))
+        self.assertRegex(line, r"^\d{4}-\d\d-\d\dT")
+
+    def test_a_big_log_is_rolled_over(self):
+        sandbox.LOG_FILE = self.dir / "sandbox.log"
+        sandbox.LOG_FILE.write_bytes(b"x" * (sandbox.LOG_MAX + 1))
+        sandbox.log("fresh")
+        self.assertTrue((self.dir / "sandbox.log.old").exists())
+        self.assertIn("fresh", sandbox.LOG_FILE.read_text(encoding="utf-8"))
+
+    def test_a_crash_in_check_is_logged_not_lost(self):
+        def boom(cfg, logon=False):
+            raise OSError("disk gone")
+        with unittest.mock.patch.object(sandbox.vd_config, "load", lambda: self.cfg), \
+                unittest.mock.patch.object(sandbox, "cmd_check", boom):
+            self.assertEqual(sandbox.main(["check"]), 1)
+        self.assertIn("disk gone", (self.dir / "sandbox.log").read_text(encoding="utf-8"))
+
+
 class ClaudeBin(unittest.TestCase):
     """npm installs claude as a .cmd shim: Python cannot start it, and cmd.exe would re-parse every argument."""
 

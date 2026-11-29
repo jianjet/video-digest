@@ -56,9 +56,23 @@ class SetupError(Exception):
     """The test could not run (the VM, the proxy, Claude): not a verdict on the tool."""
 
 
+LOG_FILE = None        # set by main for check and run: Task Scheduler starts them with pythonw, which has no console
+LOG_MAX = 1024 * 1024  # then sandbox.log becomes sandbox.log.old
+
+
 def log(msg):
     if sys.stdout is not None:
         print(msg, flush=True)
+    if LOG_FILE is None:
+        return
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > LOG_MAX:
+            LOG_FILE.replace(LOG_FILE.with_name(LOG_FILE.name + ".old"))
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}\n")
+    except OSError:
+        pass
 
 
 def sandbox_dir(cfg):
@@ -699,16 +713,23 @@ def main(argv=None):
     p.add_argument("--summary", required=True)
     a = ap.parse_args(argv)
     cfg = vd_config.load()
-    if a.action == "check":
-        return cmd_check(cfg, logon=a.logon)
-    if a.action == "run":
-        import video_digest
+    if a.action in ("check", "run"):
+        global LOG_FILE
+        LOG_FILE = sandbox_dir(cfg) / "sandbox.log"
         try:
-            with video_digest.one_at_a_time(sandbox_dir(cfg)):
-                return cmd_run(cfg)
-        except ValueError as exc:
-            log(str(exc))
-            return 0
+            if a.action == "check":
+                return cmd_check(cfg, logon=a.logon)
+            import video_digest
+            try:
+                with video_digest.one_at_a_time(sandbox_dir(cfg)):
+                    return cmd_run(cfg)
+            except ValueError as exc:
+                log(str(exc))
+                return 0
+        except Exception:
+            import traceback
+            log(f"{a.action} crashed:\n{traceback.format_exc()}")
+            return 1
     try:
         if a.action == "step":
             result = cmd_step(cfg, a.cmd, a.timeout)
