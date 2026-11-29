@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A "Test later" tap in Telegram queues a tool; with the PC on, Claude pre-checks it, the user taps Run all, and Claude drives a throwaway Ubuntu VM (install, record, check the reel's claim), reporting to Telegram, the Brain (via approval) and a local report.
+**Goal:** A "Test in sandbox" tap in Telegram queues a tool; with the PC on, Claude pre-checks it, the user taps Run all, and Claude drives a throwaway Ubuntu VM (install, record, check the reel's claim), reporting to Telegram, the Brain (via approval) and a local report.
 
 **Architecture:** Python on the PC (`sandbox*.py` beside the existing scripts) controls the VM with `vmrun`, talks to a small agent inside the VM through the `inbox`/`outbox` shared folders, and runs a filtering proxy that is the VM's only way out. Headless Claude Code (`claude -p`) does the pre-check and drives each test through `sandbox.py` subcommands. n8n handles Telegram buttons and writes queue state to the Brain repo.
 
@@ -87,7 +87,7 @@
 
 ### Task 7: n8n
 **Files:** Modify `n8n/approve-brain-note.json`; Create `n8n/sandbox.json`.
-- [ ] Approval workflow: after **Notify Saved**, if `try_now` is non-empty, per tool a Telegram approval "Test <tool> in the sandbox later?" (**Test later** / **No**); Test later → GitHub create `video-digest/test-queue/<id>.json` (`state: "waiting"`, fields of `QueueItem`).
+- [ ] Approval workflow: after **Notify Saved**, if `try_now` is non-empty, per tool a Telegram approval "Test <tool> in the sandbox?" (**Test in sandbox** / **No**); Test in sandbox → GitHub create `video-digest/test-queue/<id>.json` (`state: "waiting"`, fields of `QueueItem`).
 - [ ] Sandbox workflow: webhook `video-digest/sandbox` (Header Auth, same secret), switch on `kind`:
   - `waiting` → Telegram list + **Run all** / **Not now**; Run all → GitHub edit each listed item: `state: "approved"`, `approved_at: now`.
   - `login` → "<tool> needs you to log in: open the sandbox VM window" + **Continue** / **Stop** → GitHub create `test-queue/control/<id>.json` `{"answer": "continue"|"stop"}`.
@@ -103,5 +103,5 @@
 - [ ] User runs `setup_vm.sh` in the VM console; check `agent-alive` appears in `outbox`; retake `clean-base`.
 - [ ] Start the proxy; from the VM: a public site works, `192.168.x.1`, another VM's address and a `100.x` Tailscale address are refused; no direct route out (`curl --noproxy '*' https://example.com` fails).
 - [ ] User creates the VM-only Anthropic key with a spend cap and adds `VM_ANTHROPIC_KEY` to `.env`; imports both n8n files; Task Scheduler: `sandbox.py check` at logon and every 30 minutes.
-- [ ] First live test on a harmless CLI tool (e.g. `ripgrep`) end to end: Test later → waiting notice → Run all → result in Telegram → Brain update proposal → report on disk.
+- [ ] First live test on a harmless CLI tool (e.g. `ripgrep`) end to end: Test in sandbox → waiting notice → Run all → result in Telegram → Brain update proposal → report on disk.
 - [ ] HANDOFF updated with the outcome; commit; push.

@@ -3,7 +3,7 @@
 ## Why
 Reels recommend tools. Before the user installs one on the real PC, they want it tried in a throwaway VM: does it
 install and run, what does it touch, and does it do what the reel claimed. The user decides from Telegram: a tool is
-queued with **Test later**, and when the PC is on, one tap runs the queued tests. Results come back to Telegram and,
+queued with **Test in sandbox**, and when the PC is on, one tap runs the queued tests. Results come back to Telegram and,
 once approved, into the tool's Brain note.
 
 ## Goals
@@ -51,8 +51,8 @@ once approved, into the tool's Brain note.
 ## Design
 
 ### 1. Flow
-1. A note with a `try now` tool is approved in Telegram. n8n then asks "Test <tool> in the sandbox later?" with
-   **Test later** / **No**. **Test later** writes `video-digest/test-queue/<id>.json` to the Brain repo (tool, official
+1. A note with a `try now` tool is approved in Telegram. n8n then asks "Test <tool> in the sandbox?" with
+   **Test in sandbox** / **No**. **Test in sandbox** writes `video-digest/test-queue/<id>.json` to the Brain repo (tool, official
    link if known, source reel and timestamp, the card's install hints and claimed result, date).
    The proposal JSON gains a `try_now` list (tool names) so n8n knows when to ask.
 2. On the PC, a Task Scheduler task at logon (and every 30 minutes while logged on) runs
@@ -138,7 +138,7 @@ Claude reads the tool's official page and repository (WebSearch, WebFetch; never
 - `skills/video-digest/sandbox/agent/` (new): the in-VM agent and recording scripts, plus a one-time setup script for
   the VM.
 - SKILL.md: a "Sandbox test" section with the pre-check and test procedure Claude follows.
-- n8n: in the approval workflow, the "Test later?" question and the queue write; a new small workflow with two webhooks
+- n8n: in the approval workflow, the "Test in sandbox?" question and the queue write; a new small workflow with two webhooks
   (tests waiting with Run all / Not now, test result) and the queue updates.
 - `.env`: `VM_VMX`, `VMRUN`, `SANDBOX_DIR`, `VM_ANTHROPIC_KEY` (VM-only key), webhook URLs.
 
