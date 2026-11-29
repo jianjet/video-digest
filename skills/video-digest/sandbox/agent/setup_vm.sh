@@ -54,6 +54,13 @@ if [ -f "$GDM" ]; then
   sed -i '/^\[daemon\]/a AutomaticLoginEnable=true\nAutomaticLogin=tester\nWaylandEnable=false' "$GDM"
 fi
 
+echo "== no screen lock (tester has no password, so a locked screen could never be unlocked)"
+mkdir -p /etc/dconf/profile /etc/dconf/db/local.d
+printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user
+printf '[org/gnome/desktop/screensaver]\nlock-enabled=false\n\n[org/gnome/desktop/session]\nidle-delay=uint32 0\n' \
+  > /etc/dconf/db/local.d/00-vd-nolock
+dconf update
+
 echo "== shared folders at /mnt/hgfs on every boot"
 mkdir -p /mnt/hgfs
 grep -q "fuse.vmhgfs-fuse" /etc/fstab || echo ".host:/ /mnt/hgfs fuse.vmhgfs-fuse allow_other,defaults,nofail 0 0" >> /etc/fstab
