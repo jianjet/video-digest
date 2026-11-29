@@ -41,7 +41,13 @@ Copy `.env.example` to `.env` in the same folder (the repo root) and fill it in.
 Open Firefox and log into Instagram with the **spare** account. That's all. The script reads a copy of Firefox's login. It never asks for a password and never logs in by itself.
 
 ## 5c. The Telegram approval (n8n)
-Import `n8n/approve-brain-note.json` into your n8n (Workflows → Import from file), then on each Telegram and GitHub node pick your own credentials, and on the webhook node your Header Auth credential (`X-IGD-Secret`, the same value as `IGDIGEST_SECRET`). Set the GitHub owner and repo to your Brain repo and the Telegram chat id to yours. Activate it. Every Approve or Reject is saved as `video-digest/choices/<id>.json` in the Brain repo; that's how later runs learn what you like.
+The two workflows are in `n8n/` as n8n Workflow SDK sources: `approve-brain-note.workflow.ts` and `sandbox-tests.workflow.ts`. Create them in your n8n through the n8n MCP (`create_workflow_from_code`), or copy them from an n8n that already has them (editor → Download, then Import from file). Then, in each:
+- on the webhook node pick your Header Auth credential (`X-IGD-Secret`, the same value as `IGDIGEST_SECRET`);
+- on every Telegram node pick your bot's credential and set the chat id to yours;
+- on every GitHub node pick your credential and set owner and repository to your Brain repo (they say `YOUR_GITHUB_USER` / `YOUR_BRAIN_REPO`);
+- activate it. Only one active workflow may use each webhook path (`video-digest/propose`, `video-digest/sandbox`).
+
+Every Approve or Reject is saved as `video-digest/choices/<id>.json` in the Brain repo; that's how later runs learn what you like.
 
 ## 6. First run
 In Claude Code, from any folder:
@@ -52,6 +58,16 @@ In Claude Code, from any folder:
 - On the first run Claude asks what your Brain is for and writes `~/video-digest/goals.md` (the shape is in `goals.example.md`).
 - The first speech-to-text downloads about 1 GB of models once.
 - Everything it makes goes to `~/video-digest/`. Set `VIDEO_DIGEST_HOME` to use another folder.
+
+## 7. Sandbox tests (optional)
+Tools from reels are tried in a throwaway VM, never on this PC. Needs VMware Workstation and an Ubuntu VM called `sandbox` with a snapshot `clean-base`.
+1. **Settings** in `.env`: `VM_VMX` (the sandbox `.vmx`), `HOSTONLY_IP` (this PC's address on VMnet1: `ipconfig`, adapter "VMware Network Adapter VMnet1"), `SANDBOX_WEBHOOK_URL` (`https://<your-n8n>/webhook/video-digest/sandbox`), `BRAIN_REPO_URL` (your Brain repo's clone URL), `VM_ANTHROPIC_KEY` (see 5).
+2. **Network:** with the VM off, set its network adapter to **Host-only** (VM Settings → Network Adapter). Leave NAT and your other VMs alone. The sandbox's only way out is then the filtering proxy on this PC.
+3. **Set up the VM once:** start the proxy (`python skills/video-digest/scripts/sandbox_proxy.py --bind <HOSTONLY_IP> --port 3128 --log %USERPROFILE%\video-digest\sandbox\setup-proxy.jsonl`), copy `skills/video-digest/sandbox/agent` into `%USERPROFILE%\video-digest\sandbox\inbox\setup`, point the VM's shared folders `inbox` and `outbox` at `%USERPROFILE%\video-digest\sandbox\inbox` and `...\outbox`, start the VM, and follow `skills/video-digest/sandbox/agent/README.md`. Check that the VM reaches a website but not your router or another VM, then shut it down and retake the snapshot `clean-base`.
+4. **Keys for tools** that need one: `%USERPROFILE%\video-digest\sandbox\keys.env`, one `NAME=value` per line (e.g. `HIGGSFIELD_API_KEY=...`). Use separate keys with a small credit limit. Never commit or send this file.
+5. **Claude tools** (skills, plugins, MCP servers) are tested with a separate Anthropic API key used only in the VM: create one in the Anthropic console with a low monthly spend limit and put it in `.env` as `VM_ANTHROPIC_KEY`.
+6. **Task Scheduler:** two triggers for `python <repo>\skills\video-digest\scripts\sandbox.py check`: at log on with `--logon`, and every 30 minutes.
+7. **Claude Code** must be logged in on this PC; tests run it headless (`claude -p`) on your subscription.
 
 ## Rules that keep the account alive
 - Spare account only. No scripted login.

@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Sandbox testing: "Test in sandbox" in Telegram queues a tool; with the PC on, Claude pre-checks it, Run all starts the tests, and headless Claude drives a throwaway Ubuntu VM through `sandbox.py` (install, record packages, files, processes and network, check the reel's claim). The VM's only way out is a filtering proxy on a host-only network. Results go to Telegram, a "Tested" line proposed for the Brain note, and a full report on the PC. Proposals carry `try_now`; n8n workflows are kept as Workflow SDK sources.
 - MIT LICENSE; THIRD_PARTY_NOTICES.md keeps the MIT notice of bradautomates/claude-video (six frame functions in media_digest.py) and credits devinilabs/claude-watch (idea only). README gains How to run and linked credits; the "private repo" line is gone. Personal names and the Brain repo name removed from tracked files.
 
 ## 3.0.0 (2026-11-25): links in, only new knowledge out

@@ -18,3 +18,4 @@ brain-index.json
 
 # build ledgers of the superpowers plans (scratch)
 .superpowers/
+keys.env

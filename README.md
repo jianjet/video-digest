@@ -7,7 +7,8 @@ One Claude Code skill that watches videos for you and keeps only what's new. Giv
 - the speech, on-screen text and key frames of every video,
 - a summary card per video,
 - **Brain notes** with only the new knowledge (anything your Obsidian vault already holds is skipped as noise), each item marked *try now / later / just good to know*, sent to Telegram through n8n and committed to the vault's GitHub repo only when you tap Approve,
-- your Approve / Reject taps are recorded, and next time the topics you reject rank lower.
+- your Approve / Reject taps are recorded, and next time the topics you reject rank lower,
+- **sandbox tests:** tap "Test in sandbox" on a tool, and when your PC is on Claude checks it, installs and tries it in a throwaway VM, records what it touched and whether it did what the reel claimed, and reports back in Telegram.
 
 New in 3.0: any link, not only Instagram; only new knowledge is proposed; Telegram choices feed the ranking; no more Sunday task.
 
@@ -25,7 +26,8 @@ New in 3.0: any link, not only Instagram; only new knowledge is proposed; Telegr
 | Folder | What it does |
 |---|---|
 | `skills/video-digest` | The whole skill: gets each video (links or a creator's posts), speech-to-text, on-screen text and key frames, then Claude writes the cards and the Brain proposals. Also transcribes any recording on your computer |
-| `n8n/` | The Telegram approval workflow, to import into your n8n |
+| `skills/video-digest/sandbox` | Sandbox testing: the agent that runs inside the throwaway VM, its setup script, and the prompts Claude follows |
+| `n8n/` | The two n8n workflows (Brain approval, sandbox tests) as Workflow SDK sources |
 
 ## Safety in one look
 - Runs on your own Windows computer. Instagram goes through a **spare** account logged into Firefox; other sites are read logged out.

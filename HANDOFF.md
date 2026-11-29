@@ -22,8 +22,13 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 ## Confirmed since (2026-11-29)
 - Approve / Reject taps in Telegram work; Approve Within Chat is on. `Topics/test.md` and `Topics/README.md` are deleted from the Brain.
 
+## Sandbox testing: built, not yet set up live (2026-11-29)
+- Code: `scripts/sandbox.py` (check, run, and the step / screenshot / wait-login / finish commands Claude uses), `sandbox_queue.py`, `sandbox_vm.py`, `sandbox_proxy.py`; in-VM agent and setup in `skills/video-digest/sandbox/agent/`; prompts in `skills/video-digest/sandbox/prompts/`. Offline tests in `tests/test_sandbox.py`.
+- n8n: "video-digest – Approve Brain Note" (now offers Test in sandbox) and "video-digest – Sandbox Tests" exist **inactive** on the owner's n8n at automate.jjet.me (personal project). Their webhook nodes got the wrong credential auto-assigned ("MY Holiday Webhook Secret"): switch to the IGD secret before activating. The live approval workflow the owner uses today must be switched off when the new one is activated (same webhook path).
+- Design: `docs/superpowers/specs/2026-11-29-sandbox-testing-design.md`; plan: `docs/superpowers/plans/2026-11-29-sandbox-testing.md` (Task 9, the live setup, is open).
+
 ## Next
-1. **Sandbox VM testing of `try now` tools:** design in `docs/superpowers/specs/2026-11-29-sandbox-testing-design.md` (level C on every test, Claude pre-check, Test in sandbox → tap Run all with the PC on, plain filtering proxy on a host-only network, tool keys in a local keys file, pause for the owner's login). What exists: VMware Workstation VM `sandbox` (`Documents\Virtual Machines\sandbox`, Ubuntu, 4 vCPU, 8 GB, NAT today), snapshot `clean-base`, copy/paste off, shared folders `Documents\ig-digest\inbox` and `outbox` (move under `~/video-digest/sandbox`), `vmrun.exe` in `C:\Program Files\VMware\VMware Workstation`. The other VMs, `3d-printer-store` and `jetomate-prod`, also use NAT: do not change NAT.
+1. **Sandbox live setup (plan Task 9) with the owner:** SETUP.md step 7. What exists: VMware Workstation VM `sandbox` (`Documents\Virtual Machines\sandbox`, Ubuntu, 4 vCPU, 8 GB, NAT today), snapshot `clean-base`, copy/paste off, shared folders `Documents\ig-digest\inbox` and `outbox` (move under `~/video-digest/sandbox`), `vmrun.exe` in `C:\Program Files\VMware\VMware Workstation`. The other VMs, `3d-printer-store` and `jetomate-prod`, also use NAT: do not change NAT.
 2. YouTube test (`run --urls` with a YouTube link). Transcript titles for links show `(@instagram)` instead of the creator: cosmetic fix.
 3. Live creator-handle test (`@creator`, `--max 2`).
 4. Link the skill into Claude Code (`mklink /J`, SETUP step 3) so `/video-digest` works in any session.
