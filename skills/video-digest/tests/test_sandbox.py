@@ -224,5 +224,76 @@ class Proxy(unittest.TestCase):
         self.assertEqual((lines[0]["method"], lines[0]["allowed"]), ("GET", True))
 
 
+class VmJobs(unittest.TestCase):
+    def setUp(self):
+        import sandbox_vm
+        self.sv = sandbox_vm
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        base = Path(self._dir.name)
+        self.inbox, self.outbox, self.vmx = base / "inbox", base / "outbox", base / "sandbox.vmx"
+        self.inbox.mkdir()
+        self.outbox.mkdir()
+        self.vmx.write_text('displayName = "sandbox"\nethernet0.connectionType = "hostonly"\n', encoding="utf-8")
+        self.calls = []
+        self.vm = sandbox_vm.Vm("vmrun.exe", self.vmx, self.inbox, self.outbox,
+                                runner=lambda cmd: self.calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    def agent(self, answer):
+        """A fake in-VM agent: answers the first request file it sees."""
+        import threading
+        import time
+
+        def loop():
+            for _ in range(100):
+                for req in self.inbox.glob("*/*.json"):
+                    out = self.outbox / req.parent.name / req.name
+                    out.parent.mkdir(exist_ok=True)
+                    out.write_text(json.dumps(answer(json.loads(req.read_text(encoding="utf-8")))), encoding="utf-8")
+                    return
+                time.sleep(0.05)
+        t = threading.Thread(target=loop, daemon=True)
+        t.start()
+        return t
+
+    def test_vmrun_arguments(self):
+        self.vm.revert()
+        self.vm.start()
+        self.vm.stop()
+        self.assertEqual(self.calls, [
+            ["vmrun.exe", "-T", "ws", "revertToSnapshot", str(self.vmx), "clean-base"],
+            ["vmrun.exe", "-T", "ws", "start", str(self.vmx), "nogui"],
+            ["vmrun.exe", "-T", "ws", "stop", str(self.vmx), "hard"]])
+
+    def test_network_mode(self):
+        self.assertEqual(self.vm.network_mode(), "hostonly")
+        self.vmx.write_text('ethernet0.connectionType = "nat"\n', encoding="utf-8")
+        self.assertEqual(self.vm.network_mode(), "nat")
+
+    def test_a_job_gets_the_agents_answer(self):
+        self.agent(lambda req: {"exit": 0, "stdout": req["cmd"].upper(), "stderr": ""})
+        got = self.vm.run_job("j1", 1, {"kind": "shell", "cmd": "echo hi", "timeout": 5}, timeout=5)
+        self.assertEqual(got["stdout"], "ECHO HI")
+        self.assertTrue((self.inbox / "j1" / "1.json").exists())
+        self.assertFalse(list(self.inbox.glob("j1/*.tmp")))
+
+    def test_no_answer_is_a_timeout(self):
+        import time
+        started = time.monotonic()
+        self.assertEqual(self.vm.run_job("j1", 1, {"kind": "shell", "cmd": "x"}, timeout=0.5), {"error": "timeout"})
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_wait_ready_needs_a_fresh_heartbeat(self):
+        import os
+        import time
+        beat = self.outbox / "agent-alive"
+        beat.write_text("x", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(beat, (old, old))
+        self.assertFalse(self.vm.wait_ready(timeout=0.3))
+        beat.write_text("y", encoding="utf-8")
+        self.assertTrue(self.vm.wait_ready(timeout=0.3))
+
+
 if __name__ == "__main__":
     unittest.main()
