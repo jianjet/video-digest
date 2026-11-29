@@ -163,6 +163,11 @@ def check(proposal, topics_rel, repo):
     sources = proposal.get("sources", [])
     if not isinstance(sources, list) or not all(isinstance(x, str) for x in sources):
         raise ProposalError("sources must be a list of strings")
+    try_now = proposal.get("try_now", [])
+    if not isinstance(try_now, list) or not all(
+            isinstance(t, dict) and isinstance(t.get("tool"), str) and 0 < len(t["tool"].strip()) <= MAX_TITLE
+            for t in try_now):
+        raise ProposalError(f"try_now must be a list of objects, each with a tool name of 1-{MAX_TITLE} characters")
     local = repo / path
     if action == "update" and not local.exists():
         raise ProposalError(f"update of a note that does not exist: {path} (use create)")
@@ -170,7 +175,7 @@ def check(proposal, topics_rel, repo):
         raise ProposalError(f"create of a note that already exists: {path} (use update and merge into it)")
     return {"id": str(proposal.get("id") or f"{datetime.now():%Y-%m-%d}-{slug(title)}"), "action": action, "path": path,
             "base_sha": blob_sha(repo, local) if action == "update" else None, "title": title, "summary": summary,
-            "content": content if content.endswith("\n") else content + "\n", "sources": sources}
+            "content": content if content.endswith("\n") else content + "\n", "sources": sources, "try_now": try_now}
 
 
 def send(payload, url, secret, timeout=30):

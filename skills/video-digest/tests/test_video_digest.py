@@ -198,6 +198,27 @@ class Brain(unittest.TestCase):
         got = json.loads((self.home / "idx.json").read_text(encoding="utf-8"))["choices"]
         self.assertEqual(got, {"areas": {}, "notes": {}, "recent": [], "warnings": []})
 
+    def test_try_now_is_passed_through(self):
+        entry = {"tool": "Roast Room", "link": "https://github.com/nateherkai/roast-room", "claim": "scores a decision",
+                 "install_hints": "clone the repo, run /roast-room"}
+        f = self.proposal(try_now=[entry])
+        with mock.patch("builtins.print"):
+            self.assertEqual(brain.cmd_propose(self.cfg, [f], root=self.home), 0)
+        self.assertEqual(Hook.received[0][1]["try_now"], [entry])
+
+    def test_try_now_defaults_to_empty(self):
+        f = self.proposal()
+        with mock.patch("builtins.print"):
+            brain.cmd_propose(self.cfg, [f], root=self.home)
+        self.assertEqual(Hook.received[0][1]["try_now"], [])
+
+    def test_bad_try_now_is_refused(self):
+        for bad in ("x", [{"link": "no tool"}], [{"tool": "x" * 121}], ["Roast Room"]):
+            f = self.proposal(try_now=bad)
+            with mock.patch("builtins.print"):
+                self.assertEqual(brain.cmd_propose(self.cfg, [f], root=self.home), 1, bad)
+        self.assertEqual(Hook.received, [])
+
     def test_an_update_is_sent_with_the_secret_and_base_sha(self):
         f = self.proposal()
         with mock.patch("builtins.print"):

@@ -111,8 +111,11 @@ A Brain proposal, `proposals/<id>.json`:
 {"action": "update", "path": "Topics/ai/prompting.md", "title": "Prompting",
  "summary": "3-6 short lines for Telegram: what is new and why it is worth keeping",
  "content": "the whole note after the change, in markdown",
- "sources": ["https://www.instagram.com/reel/<code>/ @ 01:23"]}
+ "sources": ["https://www.instagram.com/reel/<code>/ @ 01:23"],
+ "try_now": [{"tool": "Roast Room", "link": "https://github.com/...", "claim": "what the reel says it does",
+              "install_hints": "how the reel or the official page says to install it"}]}
 ```
+`try_now` lists the installable or runnable tools in this note marked `try now` (apps, packages, CLI tools, Claude skills, services with an API); it is `[]` for knowledge-only notes. After an Approve, n8n asks "Test <tool> in sandbox?" for each one.
 `brain.py` adds `base_sha` (and `id` if missing), checks the path stays under `Topics/` and ends in `.md`, refuses a `create` of a note that exists and an `update` of one that does not.
 
 A note (often read on a phone: plain words, bullets, no table wider than 2 columns):

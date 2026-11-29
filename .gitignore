@@ -15,3 +15,6 @@ proposals/
 brain-index.json
 .env.*
 !.env.example
+
+# build ledgers of the superpowers plans (scratch)
+.superpowers/
