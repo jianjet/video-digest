@@ -96,10 +96,26 @@ def read_path_rule(folder):
     return f"Read(/{p}/**)"
 
 
+def claude_bin(cfg, which=shutil.which, windows=(os.name == "nt")):
+    """The claude executable to start. On Windows npm installs claude as a .cmd shim: Python cannot start it directly,
+    and going through cmd.exe would re-parse every argument (the prompt carries text from a tool's web page), so the
+    shim is followed to the claude.exe it starts. CLAUDE_BIN in .env overrides the lookup."""
+    found = cfg.get("CLAUDE_BIN") or which("claude")
+    if not found:
+        raise RuntimeError("claude not found: install Claude Code or set CLAUDE_BIN in .env")
+    path = Path(found)
+    if not windows or path.suffix.lower() == ".exe":
+        return str(found)
+    native = path.parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    if native.is_file():
+        return str(native)
+    raise RuntimeError(f"{path} is a script, not claude.exe: set CLAUDE_BIN in .env to the claude.exe path")
+
+
 def run_claude(prompt, cfg, allowed, cwd=None, deny=""):
     """Headless Claude Code on the user's subscription, limited to the tools named in `allowed`, with no MCP servers
     and the tools named in `deny` refused (deny wins over any allow rule in the user's settings)."""
-    cmd = ["claude", "-p", prompt, "--model", cfg.get("SANDBOX_MODEL") or "sonnet", "--allowedTools", allowed,
+    cmd = [claude_bin(cfg), "-p", prompt, "--model", cfg.get("SANDBOX_MODEL") or "sonnet", "--allowedTools", allowed,
            "--strict-mcp-config", "--mcp-config", NO_MCP, "--output-format", "text"]
     if deny:
         cmd += ["--disallowedTools", deny]

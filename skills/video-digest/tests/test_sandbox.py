@@ -785,5 +785,45 @@ class VmJobs(unittest.TestCase):
         self.assertTrue(self.vm.wait_ready(timeout=0.3))
 
 
+class ClaudeBin(unittest.TestCase):
+    """npm installs claude as a .cmd shim: Python cannot start it, and cmd.exe would re-parse every argument."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.native = self.dir / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+
+    def test_a_cmd_shim_is_followed_to_the_native_exe(self):
+        self.native.parent.mkdir(parents=True)
+        self.native.write_bytes(b"MZ")
+        got = sandbox.claude_bin({}, which=lambda _: str(self.dir / "claude.CMD"), windows=True)
+        self.assertEqual(Path(got), self.native)
+
+    def test_a_shim_without_the_exe_is_refused(self):
+        with self.assertRaises(RuntimeError):
+            sandbox.claude_bin({}, which=lambda _: str(self.dir / "claude.cmd"), windows=True)
+
+    def test_claude_bin_setting_wins_and_an_exe_is_used_as_is(self):
+        exe = str(self.dir / "claude.exe")
+        self.assertEqual(sandbox.claude_bin({"CLAUDE_BIN": exe}, which=lambda _: None, windows=True), exe)
+
+    def test_missing_claude_is_a_clear_error(self):
+        with self.assertRaises(RuntimeError):
+            sandbox.claude_bin({}, which=lambda _: None, windows=True)
+
+    def test_other_systems_use_what_is_on_the_path(self):
+        self.assertEqual(sandbox.claude_bin({}, which=lambda _: "/usr/bin/claude", windows=False), "/usr/bin/claude")
+
+    def test_run_claude_starts_the_resolved_exe(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"] = cmd
+            return subprocess.CompletedProcess(cmd, 0, "ok", "")
+        with unittest.mock.patch.object(sandbox, "claude_bin", lambda cfg: r"C:\x\claude.exe"), \
+                unittest.mock.patch.object(sandbox.subprocess, "run", fake_run):
+            self.assertEqual(sandbox.run_claude("hi", {}, "Read"), "ok")
+        self.assertEqual(seen["cmd"][0], r"C:\x\claude.exe")
+
+
 if __name__ == "__main__":
     unittest.main()

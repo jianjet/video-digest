@@ -25,7 +25,8 @@ DEFAULTS = {
     "SANDBOX_WEBHOOK_URL": "",         # https://<your-n8n-domain>/webhook/video-digest/sandbox
     "BRAIN_REPO_URL": "",              # the Brain repo, cloned read-only for the test queue
     "VM_ANTHROPIC_KEY": "",            # VM-only Anthropic API key with a spend cap; only for testing Claude tools
-    "SANDBOX_MODEL": "sonnet",         # the model for the pre-check and for driving a test
+    "CLAUDE_BIN": "",                  # empty: found on PATH (npm's claude.cmd is followed to its claude.exe)
+    "SANDBOX_MODEL": "sonnet",        # the model for the pre-check and for driving a test
     "SANDBOX_MAX_STEPS": "25",         # commands per test
     "SANDBOX_MAX_MINUTES": "30",       # minutes per test
     "PROXY_PORT": "3128",              # the filtering proxy, on the host-only adapter
