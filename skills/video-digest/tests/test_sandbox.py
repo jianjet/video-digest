@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -125,6 +126,102 @@ class Queue(unittest.TestCase):
         self.assertFalse(sq.run_ready(sq.QueueItem(id="a", tool="t", state="approved",
                                                    approved_at=(NOW - timedelta(hours=12, minutes=1)).isoformat()), NOW))
         self.assertFalse(sq.run_ready(sq.QueueItem(id="a", tool="t"), NOW))
+
+
+class Proxy(unittest.TestCase):
+    """The doorman: everything to the internet is allowed, everything inside the house is refused."""
+
+    def setUp(self):
+        import sandbox_proxy
+        self.sp = sandbox_proxy
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.log = Path(self._dir.name) / "proxy.jsonl"
+
+    def test_private_and_tailscale_addresses_are_blocked(self):
+        for addr in ("10.1.2.3", "172.20.0.1", "192.168.1.1", "127.0.0.1", "169.254.1.1", "100.100.1.1", "::1",
+                     "fd00::1", "fe80::1"):
+            self.assertTrue(self.sp.is_blocked(addr), addr)
+        for addr in ("1.1.1.1", "140.82.112.3", "2606:4700:4700::1111"):
+            self.assertFalse(self.sp.is_blocked(addr), addr)
+
+    def exchange(self, request, resolver=None, allow_all=False):
+        """Starts an echo server and the proxy on loopback, sends one request, returns (reply bytes, log lines)."""
+        import asyncio
+
+        async def scenario():
+            async def echo(reader, writer):
+                data = await reader.read(100)
+                writer.write(b"echo:" + data)
+                await writer.drain()
+                writer.close()
+            echo_srv = await asyncio.start_server(echo, "127.0.0.1", 0)
+            port = echo_srv.sockets[0].getsockname()[1]
+            proxy = await self.sp.serve("127.0.0.1", 0, self.log)
+            pport = proxy.sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", pport)
+            writer.write(request(port))
+            await writer.drain()
+            reply = b""
+            try:
+                while True:
+                    chunk = await asyncio.wait_for(reader.read(1000), 2)
+                    if not chunk:
+                        break
+                    reply += chunk
+                    if b"echo:" in reply or reply.startswith(b"HTTP/1.1 403"):
+                        if b"echo:" in reply or b"\r\n\r\n" in reply:
+                            break
+            except asyncio.TimeoutError:
+                pass
+            writer.close()
+            proxy.close()
+            echo_srv.close()
+            await asyncio.sleep(0.05)
+            return reply
+
+        patches = []
+        if resolver:
+            patches.append(unittest.mock.patch.object(self.sp, "resolve", resolver))
+        if allow_all:
+            patches.append(unittest.mock.patch.object(self.sp, "is_blocked", lambda addr: False))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        reply = asyncio.run(scenario())
+        lines = [json.loads(ln) for ln in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
+        return reply, lines
+
+    def test_a_connect_to_a_home_address_is_refused_and_logged(self):
+        reply, lines = self.exchange(lambda port: f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        self.assertTrue(reply.startswith(b"HTTP/1.1 403"))
+        self.assertEqual((lines[0]["allowed"], lines[0]["host"]), (False, "127.0.0.1"))
+
+    def test_a_public_name_pointing_at_a_home_address_is_refused(self):
+        async def rebind(host, port):
+            return ["127.0.0.1"]
+        reply, lines = self.exchange(lambda port: f"CONNECT localtest.me:{port} HTTP/1.1\r\n\r\n".encode(), resolver=rebind)
+        self.assertTrue(reply.startswith(b"HTTP/1.1 403"))
+        self.assertEqual((lines[0]["host"], lines[0]["addrs"], lines[0]["allowed"]), ("localtest.me", ["127.0.0.1"], False))
+
+    def test_an_allowed_connect_tunnels_and_counts_bytes(self):
+        async def public(host, port):
+            return ["127.0.0.1"]
+        reply, lines = self.exchange(
+            lambda port: f"CONNECT example.com:{port} HTTP/1.1\r\n\r\n".encode() + b"hello", resolver=public, allow_all=True)
+        self.assertIn(b"200", reply.split(b"\r\n")[0])
+        self.assertIn(b"echo:hello", reply)
+        self.assertTrue(lines[0]["allowed"])
+        self.assertEqual(lines[0]["bytes_up"], 5)
+
+    def test_plain_http_is_forwarded_with_a_relative_path(self):
+        async def public(host, port):
+            return ["127.0.0.1"]
+        reply, lines = self.exchange(
+            lambda port: f"GET http://example.com:{port}/x HTTP/1.1\r\nHost: example.com\r\n\r\n".encode(),
+            resolver=public, allow_all=True)
+        self.assertIn(b"echo:GET /x HTTP/1.1", reply)
+        self.assertEqual((lines[0]["method"], lines[0]["allowed"]), ("GET", True))
 
 
 if __name__ == "__main__":
