@@ -584,6 +584,12 @@ class FirstLiveRun(Run):
         self.assertEqual(sent[1]["oddities"], ["kworker \\[x]"])
         self.assertEqual(sent[1]["kind"], "result")
 
+    def test_error_notices_are_plain_text_and_left_alone(self):
+        sent = []
+        with unittest.mock.patch.object(sandbox.brain, "send", lambda payload, url, secret: sent.append(payload)):
+            sandbox.notify("error", {"text": "VM_VMX is not set"}, self.cfg)
+        self.assertEqual(sent[0]["text"], "VM_VMX is not set")  # n8n sends errors without Markdown
+
     def test_folders_are_named_by_the_local_day(self):
         utc_evening = datetime(2026, 11, 29, 19, 43, tzinfo=timezone.utc)
         self.assertEqual(sandbox.local_day(utc_evening, tz=timezone(timedelta(hours=8))), "2026-11-30")

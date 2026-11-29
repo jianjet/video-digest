@@ -118,8 +118,10 @@ def tg_safe(value, key=None):
 
 
 def notify(kind, payload, cfg):
-    """One message to the sandbox workflow in n8n, which turns it into Telegram text and buttons."""
-    return brain.send({"kind": kind, **tg_safe(payload)}, cfg.get("SANDBOX_WEBHOOK_URL"), cfg.get("IGDIGEST_SECRET"))
+    """One message to the sandbox workflow in n8n, which turns it into Telegram text and buttons. The messages with
+    buttons use Telegram Markdown, so their text is escaped; an error notice is plain text and goes as it is."""
+    body = payload if kind == "error" else tg_safe(payload)
+    return brain.send({"kind": kind, **body}, cfg.get("SANDBOX_WEBHOOK_URL"), cfg.get("IGDIGEST_SECRET"))
 
 
 def local_day(now, tz=None):
