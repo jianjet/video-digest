@@ -1,0 +1,14 @@
+[Unit]
+Description=video-digest sandbox agent (answers the PC's requests through the shared folders)
+After=network.target mnt-hgfs.mount
+Wants=mnt-hgfs.mount
+
+[Service]
+Type=simple
+# PROXY_URL is filled in by setup_vm.sh
+ExecStart=/usr/bin/python3 /opt/vd-agent/vd_agent.py --inbox /mnt/hgfs/inbox --outbox /mnt/hgfs/outbox --proxy PROXY_URL
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

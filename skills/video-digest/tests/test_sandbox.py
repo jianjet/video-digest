@@ -224,6 +224,87 @@ class Proxy(unittest.TestCase):
         self.assertEqual((lines[0]["method"], lines[0]["allowed"]), ("GET", True))
 
 
+class Agent(unittest.TestCase):
+    """The agent inside the VM, run here with Python standing in for `sudo -u tester bash -lc`."""
+
+    def setUp(self):
+        sys.path.insert(0, str(HERE.parent / "sandbox" / "agent"))
+        import vd_agent
+        self.va = vd_agent
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        base = Path(self._dir.name)
+        self.inbox, self.outbox = base / "inbox", base / "outbox"
+        self.inbox.mkdir()
+        self.outbox.mkdir()
+        self.agent = vd_agent.Agent(self.inbox, self.outbox, proxy="http://192.168.56.1:3128",
+                                    shell_prefix=[sys.executable, "-c"], secrets_dir=base / "secrets")
+
+    def request(self, n, req, job="j1"):
+        folder = self.inbox / job
+        folder.mkdir(exist_ok=True)
+        (folder / f"{n}.json").write_text(json.dumps(req), encoding="utf-8")
+
+    def answer(self, n, job="j1"):
+        return json.loads((self.outbox / job / f"{n}.json").read_text(encoding="utf-8"))
+
+    def test_huge_output_is_capped(self):
+        self.request(1, {"kind": "shell", "cmd": "print('x' * 50000)", "timeout": 20})
+        self.agent.poll_once()
+        got = self.answer(1)
+        self.assertEqual((got["exit"], len(got["stdout"])), (0, 20000))
+
+    def test_binary_output_does_not_crash(self):
+        self.request(1, {"kind": "shell", "cmd": "import sys; sys.stdout.buffer.write(bytes(range(256)))", "timeout": 20})
+        self.agent.poll_once()
+        self.assertEqual(self.answer(1)["exit"], 0)
+
+    def test_a_step_over_its_time_is_stopped(self):
+        self.request(1, {"kind": "shell", "cmd": "import time; time.sleep(10)", "timeout": 1})
+        self.agent.poll_once()
+        self.assertEqual(self.answer(1), {**self.answer(1), "exit": None, "error": "timeout"})
+
+    def test_the_proxy_is_in_the_environment(self):
+        self.request(1, {"kind": "shell", "cmd": "import os; print(os.environ['https_proxy'], os.environ['FOO'])",
+                         "timeout": 20, "env": {"FOO": "bar"}})
+        self.agent.poll_once()
+        self.assertEqual(self.answer(1)["stdout"].strip(), "http://192.168.56.1:3128 bar")
+
+    def test_a_request_runs_once(self):
+        counter = Path(self._dir.name) / "count"
+        self.request(1, {"kind": "shell", "cmd": f"open(r'{counter}', 'a').write('x')", "timeout": 20})
+        self.agent.poll_once()
+        self.agent.poll_once()
+        self.assertEqual(counter.read_text(), "x")
+
+    def test_requests_run_in_order(self):
+        log = Path(self._dir.name) / "order"
+        for n in (2, 10, 1):
+            self.request(n, {"kind": "shell", "cmd": f"open(r'{log}', 'a').write('{n},')", "timeout": 20})
+        self.agent.poll_once()
+        self.assertEqual(log.read_text(), "1,2,10,")
+
+    def test_heartbeat(self):
+        self.agent.heartbeat()
+        self.assertTrue((self.outbox / "agent-alive").exists())
+
+    def test_put_secret(self):
+        self.request(1, {"kind": "put-secret", "name": "HIGGSFIELD_API_KEY", "value": "k-123"})
+        self.request(2, {"kind": "put-secret", "name": "../etc/passwd", "value": "x"})
+        self.agent.poll_once()
+        self.assertEqual(self.answer(1), {"ok": True})
+        self.assertEqual((Path(self._dir.name) / "secrets" / "HIGGSFIELD_API_KEY").read_text(), "k-123")
+        self.assertIn("error", self.answer(2))
+
+    def test_file_list_skips_caches(self):
+        root = Path(self._dir.name) / "root"
+        (root / ".cache").mkdir(parents=True)
+        (root / ".cache" / "junk").write_text("x")
+        (root / "kept.txt").write_text("hello")
+        listed = [p for p, size, mtime in self.va.file_list([root])]
+        self.assertEqual(listed, [str(root / "kept.txt")])
+
+
 class VmJobs(unittest.TestCase):
     def setUp(self):
         import sandbox_vm
