@@ -45,3 +45,5 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 - Only n8n writes to the Brain, after Approve. The skill never writes, commits or pushes in the vault.
 - Commit straight to `main` and push, with proper messages (owner's call, 2026-11-25).
 - Shell commands for the user: Windows cmd, not PowerShell.
+- **Never touch the owner's other VMs**, above all `jetomate-prod` (production). Three layers (2026-11-30): the owner encrypts it in VMware (password only they know); `sandbox_vm.Vm` refuses any VM but `sandbox.vmx` and any path naming it; `~/.claude/settings.json` denies Bash/PowerShell commands and Read/Edit that mention it.
+- The sandbox VM is set up (2026-11-30): host-only on VMnet1 (PC 192.168.171.1), firewall rules "video-digest sandbox: …" allow only TCP 3128 from it, agent + portal screenshots verified, `clean-base` retaken. It runs Ubuntu 26.04 (GNOME 50, Wayland only).
