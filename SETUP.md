@@ -43,7 +43,7 @@ Open Firefox and log into Instagram with the **spare** account. That's all. The 
 ## 5c. The Telegram approval (n8n)
 The two workflows are in `n8n/` as n8n Workflow SDK sources: `approve-brain-note.workflow.ts` and `sandbox-tests.workflow.ts`. Create them in your n8n through the n8n MCP (`create_workflow_from_code`), or copy them from an n8n that already has them (editor → Download, then Import from file). Then, in each:
 - on the webhook node pick your Header Auth credential (`X-IGD-Secret`, the same value as `IGDIGEST_SECRET`);
-- on every Telegram node pick your bot's credential and set the chat id to yours;
+- on every Telegram node pick your bot's credential and set the chat id to yours. To find it: send your bot any message, then open `https://api.telegram.org/bot<your bot token>/getUpdates` in a browser and copy the number after `"chat":{"id":`. If that page answers `409 Conflict`, another workflow is already reading the bot's messages (a Telegram Trigger): switch it off for a minute and reload;
 - on every GitHub node pick your credential and set owner and repository to your Brain repo (they say `YOUR_GITHUB_USER` / `YOUR_BRAIN_REPO`);
 - activate it. Only one active workflow may use each webhook path (`video-digest/propose`, `video-digest/sandbox`).
 
@@ -60,11 +60,37 @@ In Claude Code, from any folder:
 - Everything it makes goes to `~/video-digest/`. Set `VIDEO_DIGEST_HOME` to use another folder.
 
 ## 7. Sandbox tests (optional)
-Tools from reels are tried in a throwaway VM, never on this PC. Needs VMware Workstation and an Ubuntu VM called `sandbox` with a snapshot `clean-base`.
-1. **Settings** in `.env`: `VM_VMX` (the sandbox `.vmx`), `HOSTONLY_IP` (this PC's address on VMnet1: `ipconfig`, adapter "VMware Network Adapter VMnet1"), `SANDBOX_WEBHOOK_URL` (`https://<your-n8n>/webhook/video-digest/sandbox`), `BRAIN_REPO_URL` (your Brain repo's clone URL), `VM_ANTHROPIC_KEY` (see 5).
-2. **Network:** with the VM off, set its network adapter to **Host-only** (VM Settings → Network Adapter). Leave NAT and your other VMs alone. The sandbox's only way out is then the filtering proxy on this PC.
-   **Firewall:** host-only still lets the VM reach every service on this PC (file sharing, dev servers). Add a Windows Firewall inbound rule on the VMnet1 adapter that allows only TCP port 3128 (the proxy) from the VM's network and blocks the rest; the live checks scan a few PC ports from the VM to prove it.
-3. **Set up the VM once:** start the proxy (`python skills/video-digest/scripts/sandbox_proxy.py --bind <HOSTONLY_IP> --port 3128 --log %USERPROFILE%\video-digest\sandbox\setup-proxy.jsonl`), copy `skills/video-digest/sandbox/agent` into `%USERPROFILE%\video-digest\sandbox\inbox\setup`, point the VM's shared folders `inbox` and `outbox` at `%USERPROFILE%\video-digest\sandbox\inbox` and `...\outbox`, start the VM, and follow `skills/video-digest/sandbox/agent/README.md`. Check that the VM reaches a website but not your router or another VM, then shut it down and retake the snapshot `clean-base`.
+Tools from reels are tried in a throwaway VM, never on this PC. Needs VMware Workstation and an Ubuntu VM (tested with Ubuntu 26.04) whose settings file is named exactly **`sandbox.vmx`**: the scripts refuse to start, stop or revert any other VM, so your other VMs are safe even from a typo in `.env`. It needs a snapshot named `clean-base` (taken in step 3).
+1. **Settings** in `.env` (the first four are required; the rest show their defaults):
+   ```
+   VM_VMX=C:\Users\<you>\Documents\Virtual Machines\sandbox\sandbox.vmx
+   HOSTONLY_IP=192.168.171.1
+   SANDBOX_WEBHOOK_URL=https://<your-n8n>/webhook/video-digest/sandbox
+   BRAIN_REPO_URL=https://github.com/<you>/<your-brain-repo>.git
+   VM_ANTHROPIC_KEY=
+   # VMRUN=C:\Program Files\VMware\VMware Workstation\vmrun.exe
+   # CLAUDE_BIN=            (empty: found on PATH)
+   # SANDBOX_MODEL=sonnet
+   # SANDBOX_MAX_STEPS=25
+   # SANDBOX_MAX_MINUTES=30
+   # PROXY_PORT=3128
+   # SANDBOX_DIR=           (default %USERPROFILE%\video-digest\sandbox)
+   # RESULTS_DIR=           (default %USERPROFILE%\video-digest\test-results)
+   ```
+   `HOSTONLY_IP` is this PC's address on VMnet1: run `ipconfig` and look under "VMware Network Adapter VMnet1". `VM_ANTHROPIC_KEY` is only needed for testing Claude tools (see 5).
+2. **VM settings** (VM off, VM Settings in VMware):
+   - **Network Adapter → Host-only.** Leave NAT and your other VMs alone. The sandbox's only way out is then the filtering proxy on this PC.
+   - **Options → Shared Folders → Always enabled.** Add two folders: `inbox` → `%USERPROFILE%\video-digest\sandbox\inbox` and `outbox` → `%USERPROFILE%\video-digest\sandbox\outbox` (create both folders first). This is how the PC and the VM talk; the PC never logs into the VM.
+   - **Options → Guest Isolation:** drag and drop and copy/paste off.
+
+   **Firewall:** host-only still lets the VM reach every service on this PC (file sharing, dev servers). In a cmd window opened **as administrator**, allow only the proxy port from the VM's network and block the rest. Replace `192.168.171.0/24` with your VMnet1 network (your `HOSTONLY_IP` with the last number set to 0, then `/24`). UDP 67 stays open so the VM can get its address:
+   ```
+   netsh advfirewall firewall add rule name="video-digest sandbox: proxy only" dir=in action=allow protocol=TCP localport=3128 remoteip=192.168.171.0/24
+   netsh advfirewall firewall add rule name="video-digest sandbox: block TCP" dir=in action=block protocol=TCP localport=1-3127,3129-65535 remoteip=192.168.171.0/24
+   netsh advfirewall firewall add rule name="video-digest sandbox: block UDP" dir=in action=block protocol=UDP localport=1-66,68-65535 remoteip=192.168.171.0/24
+   ```
+   The checks in step 3 try a few PC ports from the VM to prove it.
+3. **Set up the VM once:** start the proxy (`python skills/video-digest/scripts/sandbox_proxy.py --bind <HOSTONLY_IP> --port 3128 --log %USERPROFILE%\video-digest\sandbox\setup-proxy.jsonl`), copy `skills/video-digest/sandbox/agent` into `%USERPROFILE%\video-digest\sandbox\inbox\setup`, start the VM, and follow `skills/video-digest/sandbox/agent/README.md`. The setup script creates a user `tester` with no password, logs it in automatically and turns the screen lock off: you never need to type a password in the VM. Check that the VM reaches a website but not your router or another VM, then stop the proxy, shut the VM down and take the snapshot `clean-base` (VM → Snapshot → Take Snapshot).
 4. **Keys for tools** that need one: `%USERPROFILE%\video-digest\sandbox\keys.env`, one `NAME=value` per line (e.g. `HIGGSFIELD_API_KEY=...`). Use separate keys with a small credit limit. Never commit or send this file.
 5. **Claude tools** (skills, plugins, MCP servers) are tested with a separate Anthropic API key used only in the VM: create one in the Anthropic console with a low monthly spend limit and put it in `.env` as `VM_ANTHROPIC_KEY`.
 6. **Task Scheduler:** two triggers for `pythonw <repo>\skills\video-digest\scripts\sandbox.py check`: at log on with `--logon`, and every 30 minutes. Only when you are logged on, start in the repo folder. `pythonw` opens no window, so `check` and `run` also write to `~/video-digest/sandbox/sandbox.log`.

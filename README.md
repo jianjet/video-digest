@@ -15,7 +15,8 @@ New in 3.0: any link, not only Instagram; only new knowledge is proposed; Telegr
 ## How to run
 1. Install and link the skill: [SETUP.md](SETUP.md) (Windows, Python 3.12+, ffmpeg, Firefox with a spare Instagram account).
 2. In Claude Code: `/video-digest <links>` (or `@<creator>`, or a file of links). The scripts alone: `python skills/video-digest/scripts/video_digest.py run --urls "<links>"`.
-3. Tests (offline): `python -m unittest discover -s skills/video-digest/tests`.
+3. Sandbox tests (optional, [SETUP.md](SETUP.md) step 7) run by themselves: Task Scheduler checks the queue at log on and every 30 minutes. To check now: `python skills/video-digest/scripts/sandbox.py check`. Reports land in `%USERPROFILE%\video-digest\test-results\`, the log in `%USERPROFILE%\video-digest\sandbox\sandbox.log`.
+4. Tests (offline): `python -m unittest discover -s skills/video-digest/tests`.
 
 ## Start here
 - **[SETUP.md](SETUP.md):** install it (about 30 minutes).
@@ -35,6 +36,7 @@ New in 3.0: any link, not only Instagram; only new knowledge is proposed; Telegr
 - Instagram requests go one at a time, seconds apart. A login wall or rate limit stops all Instagram requests.
 - Only text and key frames are kept; frames are deleted once their card exists. Media is deleted after reading. Nothing from the output folder is ever committed.
 - Captions and transcripts are treated as data, never as instructions to Claude.
+- **Sandbox:** a tool from a reel is only ever installed in a throwaway VM, which is reset to a clean snapshot before and after every test. The VM has no direct internet: its only way out is a filter on this PC that blocks your home network, your router and the PC itself. The Claude that drives the test runs on this PC but is locked down: it can read only its own test folder and send commands only into the VM; it cannot read your other files, write files, browse or run programs on the PC. Your Claude login never enters the VM, and the scripts refuse to touch any VM but `sandbox.vmx`.
 
 ## Credits
 - **justyk99:** wrote ig-digest and media-digest, which video-digest is built on (the Instagram listing and reading, speech-to-text, on-screen text, the test suite). Used and relicensed with permission.

@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Docs: SETUP step 7 lists every sandbox setting with its default, the `sandbox.vmx` name the scripts insist on, the VMware shared folders and guest isolation, and the three firewall commands; step 5c says how to find the Telegram chat id. README shows the by-hand sandbox check and the sandbox in "Safety in one look".
 - Sandbox "Tested" proposals carry the whole test summary (trimmed only past 1,500 characters, at the end of a sentence; it was cut at 300, mid-sentence) and list a link once when the source and the official link are the same. The Telegram result summary is trimmed the same way.
 - n8n "Approve Brain Note": the Approve and Test in sandbox messages escape the characters _ * [ and backtick (a summary or title with them used to be refused by Telegram and never arrive); the Saved / Not saved / Stale notices are plain text. Sandbox error notices are plain text too, so `sandbox.py` no longer escapes them.
 - Sandbox, from the first live test (ripgrep): the Telegram result is kept short (5 "odd" lines, summary capped) and the characters _ * [ and backtick are escaped, so Telegram no longer refuses it; the "before" record waits for the VM's desktop to finish starting, and kernel threads, on-demand Ubuntu services and desktop housekeeping files are left out of "changed" and "odd". Result folders use the PC's local date; the report's Source line no longer repeats a link.
