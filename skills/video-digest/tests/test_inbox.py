@@ -116,13 +116,17 @@ class Check(unittest.TestCase):
         stays = [r for r in self.reports[0]["results"] if r["status"] == "waiting"]
         self.assertEqual([(r["url"], r["retry_minutes"]) for r in stays], [(REEL, 1440)])
         self.check(now=NOW + timedelta(hours=5))
-        self.assertEqual((len(self.reads), len(self.reports)), (2, 1))
-        new = "https://www.instagram.com/reel/BBB/"  # shared while Instagram rests: told once, without a message
+        self.assertEqual((len(self.reads), len(self.reports)), (2, 2))
+        new = "https://www.instagram.com/reel/BBB/"  # shared while Instagram rests
         self.waiting.append(new)
         self.check(now=NOW + timedelta(hours=6))
         self.check(now=NOW + timedelta(hours=7))
-        self.assertEqual((len(self.reports), self.reports[1]["text"]), (2, ""))
-        self.assertEqual([(r["url"], r["retry_minutes"]) for r in self.reports[1]["results"]], [(new, 18 * 60)])
+        # every check says that they still wait, and until when, without a message
+        self.assertEqual([p["text"] for p in self.reports[1:]], ["", "", ""])
+        self.assertEqual([[(r["url"], r["status"], r["retry_minutes"]) for r in p["results"]] for p in self.reports[1:]],
+                         [[(REEL, "waiting", 19 * 60)],
+                          [(REEL, "waiting", 18 * 60), (new, "waiting", 18 * 60)],
+                          [(REEL, "waiting", 17 * 60), (new, "waiting", 17 * 60)]])
         self.exit = {}
         self.check(now=NOW + timedelta(hours=25))
         self.assertEqual(self.waiting, [])

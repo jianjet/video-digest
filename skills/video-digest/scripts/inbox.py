@@ -265,13 +265,9 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
     if resting(state, "instagram_rests_until", now):
         skipped = [u for k, v in links.items() if k[0] == "instagram" for u in v]
         links = {k: v for k, v in links.items() if k[0] != "instagram"}
-        told = state.get("rest_told", [])
         left = datetime.fromisoformat(state["instagram_rests_until"]) - now
-        results += waiting([u for u in skipped if u not in told], "Instagram is resting after a login wall or a rate limit",
-                           left)
-        state["rest_told"] = skipped
-    else:
-        state.pop("rest_told", None)
+        # At every check: n8n shows each link it hands out as being read, until it is told that the link still waits.
+        results += waiting(skipped, "Instagram is resting after a login wall or a rate limit", left)
     if not links:
         return report(state, cfg, call, results, lines, quiet) if results else 0
     sb.log(f"{len(links)} link(s) waiting: {' '.join(u for v in links.values() for u in v)}")
@@ -294,7 +290,6 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
             if insta and blocked:
                 results += waiting(urls, "Instagram wants a login again on the PC" if blocked == EXIT_LOGIN else
                                    "Instagram asked to slow down", INSTAGRAM_REST)
-                state.setdefault("rest_told", []).extend(urls)
                 continue
             why = why_not(output, key[1])
             results += [{"url": u, "status": "failed", "note": why} for u in urls]
