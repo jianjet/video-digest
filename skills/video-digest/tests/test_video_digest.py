@@ -198,6 +198,23 @@ class Brain(unittest.TestCase):
         got = json.loads((self.home / "idx.json").read_text(encoding="utf-8"))["choices"]
         self.assertEqual(got, {"areas": {}, "notes": {}, "recent": [], "warnings": []})
 
+    def test_index_carries_the_interests_when_the_vault_has_them(self):
+        for text in (None, "# Interests\n- **ai**: tools\n"):
+            if text:
+                (self.repo / "Interests.md").write_text(text, encoding="utf-8")
+            with mock.patch("builtins.print"):
+                brain.cmd_index(self.cfg, self.home / "idx.json")
+            self.assertEqual(json.loads((self.home / "idx.json").read_text(encoding="utf-8"))["interests"], text)
+
+    def test_an_update_carries_the_note_as_it_was_and_a_create_does_not(self):
+        for change in ({}, {"action": "create", "path": "Topics/claude/skills.md"}):
+            f = self.proposal(**change)
+            with mock.patch("builtins.print"):
+                self.assertEqual(brain.cmd_propose(self.cfg, [f], root=self.home), 0)
+        update, create = (body for _, body in Hook.received)
+        self.assertEqual(update["base_content"], (self.repo / update["path"]).read_text(encoding="utf-8"))
+        self.assertIsNone(create["base_content"])
+
     def test_try_now_is_passed_through(self):
         entry = {"tool": "Roast Room", "link": "https://github.com/nateherkai/roast-room", "claim": "scores a decision",
                  "install_hints": "clone the repo, run /roast-room"}

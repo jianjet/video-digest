@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """brain.py - the bridge between video-digest and the Brain (an Obsidian vault kept in a git repo).
 
-    python brain.py index                     pull the vault, then list every topic note, and the tally of the user's
-                                              Approve / Reject choices, as JSON for Claude
+    python brain.py index                     pull the vault, then list every topic note, the user's interests
+                                              (Interests.md) and the tally of the Approve / Reject choices, as JSON
+                                              for Claude
     python brain.py propose <file.json> ...   check each proposal and send it to n8n for Telegram approval
     python brain.py propose --dry-run <file>  check and print, send nothing
 
@@ -18,7 +19,9 @@ n8n saves every Approve or Reject as video-digest/choices/<id>.json in the vault
 index tallies them per area and per note, so a run can rank what the user rejected before lower (never drop it).
 
 base_sha is added here from the local file (git's blob hash, the same value GitHub reports), so n8n can refuse a
-proposal whose note changed after it was written.
+proposal whose note changed after it was written. base_content is the note as it was then: when only the conversation
+part (between the %% conversations-start %% and -end %% marks, written by the Conversations workflows) changed since,
+n8n still saves the proposal and keeps the current conversation part.
 """
 import json
 import re
@@ -39,6 +42,7 @@ MAX_SUMMARY = 1500
 MAX_TITLE = 120
 ACTIONS = ("create", "update")
 CHOICES_DIR = "video-digest/choices"
+INTERESTS = "Interests.md"  # at the repo root; the one list of what the user cares about, shared with the analyser
 DECISIONS = ("approve", "reject")
 RECENT = 40
 
@@ -117,6 +121,14 @@ def choices(repo, topics_rel="Topics"):
     return {"areas": areas, "notes": notes, "recent": recent[:RECENT], "warnings": warnings}
 
 
+def interests(repo):
+    """The user's interests as they wrote them, or None when the vault has no Interests.md (goals.md then has the areas)."""
+    try:
+        return (Path(repo) / INTERESTS).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+
+
 def cmd_index(cfg, out=None):
     topics = topics_dir(cfg)
     repo = repo_root(topics)
@@ -127,7 +139,8 @@ def cmd_index(cfg, out=None):
         notes.append({"path": f.relative_to(repo).as_posix(), "title": first_line(text, "# ") or f.stem,
                       "about": describe(text), "bytes": f.stat().st_size, "sha": blob_sha(repo, f)})
     topics_rel = topics.relative_to(repo).as_posix()
-    result = {"topics_dir": topics_rel, "pull_warning": warning, "notes": notes, "choices": choices(repo, topics_rel)}
+    result = {"topics_dir": topics_rel, "pull_warning": warning, "interests": interests(repo), "notes": notes,
+              "choices": choices(repo, topics_rel)}
     text = json.dumps(result, ensure_ascii=False, indent=1)
     if out:
         Path(out).write_text(text, encoding="utf-8")
@@ -177,7 +190,9 @@ def check(proposal, topics_rel, repo):
     if action == "create" and local.exists():
         raise ProposalError(f"create of a note that already exists: {path} (use update and merge into it)")
     return {"id": str(proposal.get("id") or f"{datetime.now():%Y-%m-%d}-{slug(title)}"), "action": action, "path": path,
-            "base_sha": blob_sha(repo, local) if action == "update" else None, "title": title, "summary": summary,
+            "base_sha": blob_sha(repo, local) if action == "update" else None,
+            "base_content": local.read_text(encoding="utf-8", errors="replace") if action == "update" else None,
+            "title": title, "summary": summary,
             "content": content if content.endswith("\n") else content + "\n", "sources": sources, "try_now": try_now}
 
 
@@ -211,7 +226,8 @@ def cmd_propose(cfg, files, dry_run=False, root=None):
         try:
             payload = check(json.loads(f.read_text(encoding="utf-8")), topics_rel, repo)
             if dry_run:
-                print(json.dumps({**payload, "content": f"<{len(payload['content'])} characters>"}, ensure_ascii=False))
+                short = {k: f"<{len(payload[k])} characters>" for k in ("content", "base_content") if payload[k]}
+                print(json.dumps({**payload, **short}, ensure_ascii=False))
                 continue
             status = send(payload, cfg.get("N8N_WEBHOOK_URL"), cfg.get("IGDIGEST_SECRET"))
             sent_dir.mkdir(parents=True, exist_ok=True)

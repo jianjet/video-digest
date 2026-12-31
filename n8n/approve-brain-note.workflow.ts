@@ -6,8 +6,13 @@ const P = "$('Normalize Proposal').item.json";
 const chatId = placeholder('Your Telegram chat id');
 const ghCred = { githubApi: newCredential('GitHub') };
 const tgCred = { telegramApi: newCredential('Telegram') };
-// The Approve / Test messages use Telegram Markdown: _ * ` [ in a title or summary would make Telegram refuse them.
-const md = (x: string) => "String(" + x + " || '').replace(/([_*\\x60\\[])/g, '\\\\$1')";
+// No quotes or backticks in these comments: the n8n parser reads them as code.
+// Messages with buttons are always Telegram Markdown: _ * [ or a backtick in a title would make Telegram refuse them.
+const MD = ".replace(/([_*\\x60\\[])/g, '\\\\$1')";
+// The other messages are HTML, where & and < need the same care.
+const HTML = ".replace(/&/g, '&amp;').replace(/</g, '&lt;')";
+const loud = { appendAttribution: false, parse_mode: 'HTML' };
+const silent = { appendAttribution: false, parse_mode: 'HTML', disable_notification: true };
 
 const receiveProposal = trigger({ type: 'n8n-nodes-base.webhook', version: 2.2, config: { name: 'Receive Proposal',
   parameters: { httpMethod: 'POST', path: 'video-digest/propose', authentication: 'headerAuth', responseMode: 'onReceived', options: {} },
@@ -23,28 +28,50 @@ const normalize = node({ type: 'n8n-nodes-base.set', version: 3.5, config: { nam
   { id: 'summary', name: 'summary', value: expr('{{ $json.body.summary }}'), type: 'string' },
   { id: 'content', name: 'content', value: expr('{{ $json.body.content }}'), type: 'string' },
   { id: 'sources', name: 'sources', value: expr('{{ $json.body.sources || [] }}'), type: 'array' },
-  { id: 'try_now', name: 'try_now', value: expr('{{ $json.body.try_now || [] }}'), type: 'array' }
+  { id: 'try_now', name: 'try_now', value: expr('{{ $json.body.try_now || [] }}'), type: 'array' },
+  { id: 'base_content', name: 'base_content', value: expr("{{ $json.body.base_content || '' }}"), type: 'string' }
 ] } } } });
 
 const askApproval = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Ask for Approval', parameters: {
   resource: 'message', operation: 'sendAndWait', chatId,
-  message: expr("🧠 {{ $json.action === 'create' ? 'New note' : 'Update' }}: {{ " + md('$json.title') + " }}\n{{ " + md('$json.path')
-    + " }}\n\n{{ " + md('$json.summary') + " }}\n\nSources:\n{{ ($json.sources || []).map(s => " + md('s') + ").join('\\n') }}"),
+  message: expr("🎬 *From a video*, {{ $json.action === 'create' ? 'new note' : 'adds to a note you have' }}:\n{{ String($json.title || '')" + MD
+    + " }}\n\n{{ String($json.summary || '')" + MD + " }}\n\nSource:\n{{ ($json.sources || []).map(s => String(s)" + MD + ").slice(0, 8).join('\\n') }}"
+    + "\n\n✅ Approve: I save it in {{ String($json.path || '')" + MD + " }}\n❌ Reject: nothing is saved, and similar ideas come later next time"),
   responseType: 'approval', chatApproval: true,
   approvalOptions: { values: { approvalType: 'double', approveLabel: '✅ Approve', disapproveLabel: '❌ Reject' } },
-  options: { appendAttribution: false } }, credentials: tgCred } });
+  options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 7, resumeUnit: 'days' } } } }, credentials: tgCred } });
 
 const approved = ifElse({ version: 2.2, config: { name: 'Approved?', parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
-  conditions: [{ leftValue: expr('{{ $json.data.approved }}'), operator: { type: 'boolean', operation: 'true', singleValue: true }, rightValue: '' }], combinator: 'and' } } } });
+  conditions: [{ leftValue: expr('{{ $json.data?.approved === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true }, rightValue: '' }], combinator: 'and' } } } });
+
+// No answer within 7 days is not a Reject: it must not lower the rank of similar notes.
+const rejected = ifElse({ version: 2.2, config: { name: 'Rejected?', parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+  conditions: [{ leftValue: expr('{{ $json.data?.approved === false }}'), operator: { type: 'boolean', operation: 'true', singleValue: true }, rightValue: true }], combinator: 'and' } } } });
 
 const getCurrentFile = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { name: 'Get Current File', onError: 'continueRegularOutput', parameters: {
   resource: 'file', operation: 'get', authentication: 'accessToken', owner: { __rl: true, mode: 'name', value: 'YOUR_GITHUB_USER' }, repository: { __rl: true, mode: 'name', value: 'YOUR_BRAIN_REPO' },
   filePath: expr('{{ ' + P + '.path }}'), asBinaryProperty: false }, credentials: ghCred } });
 
-const checkFreshness = node({ type: 'n8n-nodes-base.set', version: 3.5, config: { name: 'Check Freshness', parameters: { mode: 'manual', includeOtherFields: false, assignments: { assignments: [
-  { id: 'current_sha', name: 'current_sha', value: expr("{{ $json.sha || '' }}"), type: 'string' },
-  { id: 'state', name: 'state', value: expr("{{ " + P + ".action === 'update' ? (($json.sha || '') === " + P + ".base_sha ? 'update' : 'stale') : ($json.sha ? 'stale' : 'create') }}"), type: 'string' }
-] } } } });
+const checkFreshness = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Check Freshness', parameters: { mode: 'runOnceForEachItem', language: 'javaScript',
+  jsCode: `// May this proposal still be saved? Only video-digest's own part of the note counts: the conversation part belongs to
+// the Conversations workflows, and Keep Conversation Part copies the current one into what is saved.
+const p = $('Normalize Proposal').item.json;
+const own = (text) => text.replace(/\\r\\n/g, '\\n')
+  .replace(/(?:## From conversations\\s*)?%% conversations-start %%[\\s\\S]*?%% conversations-end %%/, '')
+  .replace(/\\s*\\n\\s*\\n\\s*/g, '\\n').trim();
+const sha = $json.sha || '';
+const current = sha && $json.content ? own(Buffer.from($json.content, 'base64').toString('utf8')) : null;
+
+let state = 'stale';
+if (p.action === 'update') {
+  const same = current !== null && p.base_content && current === own(p.base_content);
+  if (sha && (sha === p.base_sha || same)) state = 'update';
+} else if (!sha) {
+  state = 'create';
+} else if (current !== null && /^# [^\\n]*\\nPoints kept from recorded conversations\\.$/.test(current)) {
+  state = 'update'; // the note was made from a conversation in the meantime and holds nothing else
+}
+return { json: { current_sha: sha, state } };` } } });
 
 const routeWrite = switchCase({ version: 3.2, config: { name: 'Route Write', parameters: { mode: 'rules', rules: { values: [
   { outputKey: 'stale', renameOutput: true, conditions: { options: { caseSensitive: false, leftValue: '', typeValidation: 'strict' }, conditions: [{ leftValue: expr('{{ $json.state }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'stale' }], combinator: 'and' } },
@@ -53,11 +80,24 @@ const routeWrite = switchCase({ version: 3.2, config: { name: 'Route Write', par
 ] } } } });
 
 const notifyStale = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Notify Stale', parameters: { resource: 'message', operation: 'sendMessage', chatId,
-  text: expr("⚠️ Not saved, the note changed since the proposal: {{ " + P + ".path }}\nRerun brain.py index and redo this proposal."), additionalFields: { appendAttribution: false } }, credentials: tgCred } });
+  text: expr("⚠️ Not saved: {{ " + P + ".title" + HTML + " }}\nThe video part of that note changed after I wrote this, and saving would erase the change. Your note is fine.\nStill want it? Share the video again and I'll redo it."), additionalFields: loud }, credentials: tgCred } });
+
+const keepConversation = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Keep Conversation Part', parameters: { mode: 'runOnceForEachItem', language: 'javaScript',
+  jsCode: `// The conversation part of a note belongs to the Conversations workflows. A video-digest update replaces the
+// whole note, so the current conversation part is copied into it unchanged.
+const part = /%% conversations-start %%[\\s\\S]*?%% conversations-end %%/;
+const proposed = $('Normalize Proposal').item.json.content;
+const current = $('Get Current File').item.json.content;
+if (!current) throw new Error('Could not read the current note');
+const kept = Buffer.from(current, 'base64').toString('utf8').match(part);
+if (!kept) return { json: { content: proposed } };
+return { json: { content: part.test(proposed)
+  ? proposed.replace(part, () => kept[0])
+  : proposed.trimEnd() + '\\n\\n## From conversations\\n' + kept[0] + '\\n' } };` } } });
 
 const updateNote = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { name: 'Update Topic Note', parameters: { resource: 'file', operation: 'edit', authentication: 'accessToken',
   owner: { __rl: true, mode: 'name', value: 'YOUR_GITHUB_USER' }, repository: { __rl: true, mode: 'name', value: 'YOUR_BRAIN_REPO' },
-  filePath: expr('{{ ' + P + '.path }}'), binaryData: false, fileContent: expr('{{ ' + P + '.content }}'), commitMessage: expr('video-digest: update {{ ' + P + '.title }}') }, credentials: ghCred } });
+  filePath: expr('{{ ' + P + '.path }}'), binaryData: false, fileContent: expr('{{ $json.content }}'), commitMessage: expr('video-digest: update {{ ' + P + '.title }}') }, credentials: ghCred } });
 
 const createNote = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { name: 'Create Topic Note', parameters: { resource: 'file', operation: 'create', authentication: 'accessToken',
   owner: { __rl: true, mode: 'name', value: 'YOUR_GITHUB_USER' }, repository: { __rl: true, mode: 'name', value: 'YOUR_BRAIN_REPO' },
@@ -70,7 +110,7 @@ const logApprove = node({ type: 'n8n-nodes-base.github', version: 1.1, config: {
   commitMessage: expr('video-digest: approved {{ ' + P + '.title }}') }, credentials: ghCred } });
 
 const notifySaved = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Notify Saved', parameters: { resource: 'message', operation: 'sendMessage', chatId,
-  text: expr("✅ Saved to the Brain: {{ " + P + ".path }}"), additionalFields: { appendAttribution: false } }, credentials: tgCred } });
+  text: expr("✅ Saved: {{ " + P + ".title" + HTML + " }}\nIn {{ " + P + ".path" + HTML + " }}"), additionalFields: silent }, credentials: tgCred } });
 
 const hasTools = ifElse({ version: 2.2, config: { name: 'Has Tools To Test?', parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose' },
   conditions: [{ leftValue: expr('{{ (' + P + '.try_now || []).length }}'), operator: { type: 'number', operation: 'gt' }, rightValue: 0 }], combinator: 'and' } } } });
@@ -82,7 +122,8 @@ const loopTools = splitInBatches({ version: 3, config: { name: 'Loop Tools', par
 
 const askSandbox = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Ask Sandbox Test', parameters: {
   resource: 'message', operation: 'sendAndWait', chatId,
-  message: expr("🧪 Test {{ " + md('$json.tool') + " }} in the sandbox?\n{{ " + md('$json.claim') + " }}\nIt runs in the VM the next time your PC is on, after you tap Run all."),
+  message: expr("🧪 *Try this tool safely?*\n{{ String($json.tool || '')" + MD + " }}\n{{ String($json.claim || '')" + MD
+    + " }}\n\n🧪 Test: your PC tries it in a throwaway computer, not on your real one. I ask once more before it runs.\nNo: nothing is installed or tested"),
   responseType: 'approval', chatApproval: true,
   approvalOptions: { values: { approvalType: 'double', approveLabel: '🧪 Test in sandbox', disapproveLabel: 'No' } },
   options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 7, resumeUnit: 'days' } } } }, credentials: tgCred } });
@@ -103,7 +144,14 @@ const logReject = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { 
   commitMessage: expr('video-digest: rejected {{ ' + P + '.title }}') }, credentials: ghCred } });
 
 const notifyNotSaved = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Notify Not Saved', parameters: { resource: 'message', operation: 'sendMessage', chatId,
-  text: expr("❌ Not saved: {{ " + P + ".title }}. Noted, similar topics will rank lower next time."), additionalFields: { appendAttribution: false } }, credentials: tgCred } });
+  text: expr("OK, not saved: {{ " + P + ".title" + HTML + " }}"), additionalFields: silent }, credentials: tgCred } });
+
+const notifyExpired = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Notify Expired', parameters: { resource: 'message', operation: 'sendMessage', chatId,
+  text: expr("⌛ No answer for 7 days, so I didn't save this video idea: {{ " + P + ".title" + HTML + " }}\nStill want it? Share the video again."), additionalFields: silent }, credentials: tgCred } });
+
+const anyFailure = trigger({ type: 'n8n-nodes-base.errorTrigger', version: 1, config: { name: 'Any Failure', parameters: {} } });
+const alertFailed = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Alert: Failed', parameters: { resource: 'message', operation: 'sendMessage', chatId,
+  text: expr("⚠️ A video idea ran into a problem (at \"{{ $json.execution?.lastNodeExecuted ?? 'start' }}\"), so it may not be saved. Share the video again to retry.\n\n{{ String($json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown error').slice(0, 500)" + HTML + " }}"), additionalFields: loud }, credentials: tgCred } });
 
 export default workflow('video-digest-approve-brain-note', 'video-digest – Approve Brain Note')
   .add(receiveProposal)
@@ -112,10 +160,12 @@ export default workflow('video-digest-approve-brain-note', 'video-digest – App
   .to(approved
     .onTrue(getCurrentFile.to(checkFreshness.to(routeWrite
       .onCase(0, notifyStale)
-      .onCase(1, updateNote.to(logApprove.to(notifySaved.to(hasTools.onTrue(tools.to(loopTools.onEachBatch(askSandbox.to(wantsTest.onTrue(queueTest.to(nextBatch(loopTools))).onFalse(nextBatch(loopTools))))))))))
+      .onCase(1, keepConversation.to(updateNote.to(logApprove.to(notifySaved.to(hasTools.onTrue(tools.to(loopTools.onEachBatch(askSandbox.to(wantsTest.onTrue(queueTest.to(nextBatch(loopTools))).onFalse(nextBatch(loopTools)))))))))))
       .onCase(2, createNote.to(logApprove)))))
-    .onFalse(logReject.to(notifyNotSaved)))
-  .group('Ask for approval', [normalize, askApproval, approved], { description: 'Shows the proposed note in Telegram and waits for Approve or Reject' })
-  .group('Save to brain', [getCurrentFile, checkFreshness, routeWrite, notifyStale, updateNote, createNote, logApprove, notifySaved], { description: 'Refuses a stale proposal, else writes the note to GitHub and records the Approve' })
+    .onFalse(rejected.onTrue(logReject.to(notifyNotSaved)).onFalse(notifyExpired)))
+  .add(anyFailure)
+  .to(alertFailed)
+  .group('Ask for approval', [normalize, askApproval, approved], { description: 'Shows the proposed note in Telegram and waits up to 7 days for Approve or Reject' })
+  .group('Save to brain', [getCurrentFile, checkFreshness, routeWrite, notifyStale, keepConversation, updateNote, createNote, logApprove, notifySaved], { description: 'Refuses a proposal only when the video part changed, else writes the note, keeps its conversation part and records the Approve' })
   .group('Offer sandbox tests', [hasTools, tools, loopTools, askSandbox, wantsTest, queueTest], { description: 'For each try-now tool in the note, asks Test in sandbox? and queues it in the Brain repo' })
-  .group('Record reject', [logReject, notifyNotSaved], { description: 'Records the Reject so similar topics rank lower next run' });
+  .group('Record reject', [rejected, logReject, notifyNotSaved, notifyExpired], { description: 'Records a Reject so similar topics rank lower next run; no answer is not counted as a Reject' });

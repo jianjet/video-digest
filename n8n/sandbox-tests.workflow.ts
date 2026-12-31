@@ -4,6 +4,8 @@ import { workflow, node, trigger, placeholder, newCredential, ifElse, switchCase
 
 const B = "$('Receive Sandbox Message').first().json.body";
 const Q = 'video-digest/test-queue';
+// Notices without buttons are HTML: a lone _ or * cannot break them; & and < are escaped.
+const HTML = ".replace(/&/g, '&amp;').replace(/</g, '&lt;')";
 const ghCred = { githubApi: newCredential('GitHub') };
 const tgCred = { telegramApi: newCredential('Telegram') };
 const chatId = placeholder('Your Telegram chat id');
@@ -26,7 +28,7 @@ const askRunAll = node({
     name: 'Ask Run All',
     parameters: {
       resource: 'message', operation: 'sendAndWait', chatId,
-      message: expr("🧪 {{ $json.body.items.length }} sandbox test(s) waiting, PC is on:\n{{ $json.body.items.map(i => '• ' + i.tool + ': ' + (i.verdict === 'test' ? 'ready to test' : i.verdict) + (i.reason ? ' (' + i.reason + ')' : '') + ((i.keys || []).length ? '\\n   keys it gets: ' + i.keys.join(', ') : '') + ((i.red_flags || []).length ? '\\n   ⚠️ ' + i.red_flags.join('\\n   ⚠️ ') : '')).join('\\n') }}"),
+      message: expr("🧪 *Tools waiting to be tried* ({{ $json.body.items.length }}). Your PC is on.\n\n{{ $json.body.items.map(i => '• ' + i.tool + ': ' + (i.verdict === 'test' ? 'ready to try' : i.verdict === 'skip' ? 'not worth trying' : 'needs something first') + (i.reason ? ' (' + i.reason + ')' : '') + ((i.keys || []).length ? '\\n   keys it gets: ' + i.keys.join(', ') : '') + ((i.red_flags || []).length ? '\\n   ⚠️ ' + i.red_flags.join('\\n   ⚠️ ') : '')).join('\\n') }}\n\n▶️ Run all: tries the ready ones in a throwaway computer, not on your real one\nNot now: nothing runs, they stay on the list"),
       responseType: 'approval', chatApproval: true,
       approvalOptions: { values: { approvalType: 'double', approveLabel: '▶️ Run all', disapproveLabel: 'Not now' } },
       options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 12, resumeUnit: 'hours' } } }
@@ -61,7 +63,7 @@ const askLogin = node({
     name: 'Ask Login',
     parameters: {
       resource: 'message', operation: 'sendAndWait', chatId,
-      message: expr("🔐 {{ $json.body.tool }} needs you to log in. Open the sandbox VM window on your PC, log in with a spare or test account, then tap Continue."),
+      message: expr("🔐 *A tool needs you to log in:* {{ $json.body.tool }}\n\nOn your PC, open the sandbox VM window and log in there with a spare or test account. You have 30 minutes.\n\n✅ Continue: I'm logged in, go on\n⏹ Stop: end this test"),
       responseType: 'approval', chatApproval: true,
       approvalOptions: { values: { approvalType: 'double', approveLabel: '✅ Continue', disapproveLabel: '⏹ Stop' } },
       options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 30, resumeUnit: 'minutes' } } }
@@ -107,7 +109,7 @@ const sendResult = node({
     name: 'Send Result',
     parameters: {
       resource: 'message', operation: 'sendAndWait', chatId,
-      message: expr("🧪 Sandbox test: {{ " + B + ".tool }}\nVerdict: {{ " + B + ".verdict }} · did what the reel claimed: {{ " + B + ".claim }}\n{{ " + B + ".summary }}\n\nReached: {{ (" + B + ".addresses || []).join(', ') || 'nothing' }}\n{{ (" + B + ".oddities || []).length ? '⚠️ ' + " + B + ".oddities.join('\\n⚠️ ') : 'Nothing odd seen.' }}\n\nFull report on your PC: {{ " + B + ".report }}"),
+      message: expr("🧪 *Tool test finished:* {{ " + B + ".tool }}\n{{ ({ works: '✅ It works', partly: '🟡 It partly works', broken: '❌ It does not work', needs: '🔑 It needs something first', untestable: '🚫 It cannot be tested here' })[" + B + ".verdict] || " + B + ".verdict }}\nDid it do what the video said? {{ ({ yes: 'Yes', partly: 'Partly', no: 'No', unknown: 'Not known' })[" + B + ".claim] || " + B + ".claim }}\n\n{{ " + B + ".summary }}\n\nWebsites it contacted: {{ (" + B + ".addresses || []).slice(0, 15).join(', ') || 'none' }}\n{{ (" + B + ".oddities || []).length ? '⚠️ ' + " + B + ".oddities.join('\\n⚠️ ') : 'Nothing odd seen.' }}{{ " + B + ".report ? '\\n\\nFull report on your PC: ' + " + B + ".report : '' }}"),
       responseType: 'approval', chatApproval: true,
       approvalOptions: { values: { approvalType: 'double', approveLabel: '🔁 Test again', disapproveLabel: 'OK' } },
       options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 7, resumeUnit: 'days' } } }
@@ -133,7 +135,12 @@ const requeue = node({
 // ---- error
 const notifyError = node({
   type: 'n8n-nodes-base.telegram', version: 1.2,
-  config: { name: 'Notify Sandbox Error', parameters: { resource: 'message', operation: 'sendMessage', chatId, text: expr('⚠️ {{ $json.body.text }}'), additionalFields: { appendAttribution: false } }, credentials: tgCred }
+  config: { name: 'Notify Sandbox Error', parameters: { resource: 'message', operation: 'sendMessage', chatId, text: expr("⚠️ {{ String($json.body.text || '')" + HTML + " }}"), additionalFields: { appendAttribution: false, parse_mode: 'HTML' } }, credentials: tgCred }
+});
+const anyFailure = trigger({ type: 'n8n-nodes-base.errorTrigger', version: 1, config: { name: 'Any Failure', parameters: {} } });
+const alertFailed = node({
+  type: 'n8n-nodes-base.telegram', version: 1.2,
+  config: { name: 'Alert: Failed', parameters: { resource: 'message', operation: 'sendMessage', chatId, text: expr("⚠️ A tool test message ran into a problem (at \"{{ $json.execution?.lastNodeExecuted ?? 'start' }}\"). Nothing was changed on your PC.\n\n{{ String($json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown error').slice(0, 500)" + HTML + " }}"), additionalFields: { appendAttribution: false, parse_mode: 'HTML' } }, credentials: tgCred }
 });
 
 export default workflow('video-digest-sandbox', 'video-digest – Sandbox Tests')
@@ -143,6 +150,8 @@ export default workflow('video-digest-sandbox', 'video-digest – Sandbox Tests'
     .onCase(1, askLogin.to(clearControl.to(writeAnswer)))
     .onCase(2, getForDone.to(doneContent.to(createDone.to(deleteQueued.to(deleteControl.to(sendResult.to(testAgain.onTrue(getDone.to(requeueContent.to(requeue))))))))))
     .onCase(3, notifyError))
+  .add(anyFailure)
+  .to(alertFailed)
   .group('Run all', [askRunAll, runAll, toApprove, getQueued, markApproved, saveApproved], { description: 'Lists waiting tests in Telegram; Run all marks the testable ones approved in the queue' })
   .group('Login pause', [askLogin, clearControl, writeAnswer], { description: 'Asks the user to log in in the VM window; writes Continue or Stop for the PC to read' })
   .group('Result', [getForDone, doneContent, createDone, deleteQueued, deleteControl, sendResult, testAgain, getDone, requeueContent, requeue], { description: 'Moves the item to done, shows the result, and re-queues it on Test again' });
