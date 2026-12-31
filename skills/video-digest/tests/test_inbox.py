@@ -37,7 +37,7 @@ class Check(unittest.TestCase):
         if self.n8n_down:
             raise RuntimeError("cannot reach n8n")
         self.reports.append(payload)
-        gone = {r["url"] for r in payload["results"]}
+        gone = {r["url"] for r in payload["results"] if r["status"] != "waiting"}
         self.waiting = [u for u in self.waiting if u not in gone]
         return {"ok": True}
 
@@ -111,8 +111,16 @@ class Check(unittest.TestCase):
         self.assertEqual(self.waiting, [REEL])
         self.assertIn("Instagram wants a login", self.reports[0]["text"])
         self.assertFalse(self.reports[0]["quiet"])
+        stays = [r for r in self.reports[0]["results"] if r["status"] == "waiting"]
+        self.assertEqual([(r["url"], r["retry_minutes"]) for r in stays], [(REEL, 1440)])
         self.check(now=NOW + timedelta(hours=5))
-        self.assertEqual(len(self.reads), 2)
+        self.assertEqual((len(self.reads), len(self.reports)), (2, 1))
+        new = "https://www.instagram.com/reel/BBB/"  # shared while Instagram rests: told once, without a message
+        self.waiting.append(new)
+        self.check(now=NOW + timedelta(hours=6))
+        self.check(now=NOW + timedelta(hours=7))
+        self.assertEqual((len(self.reports), self.reports[1]["text"]), (2, ""))
+        self.assertEqual([(r["url"], r["retry_minutes"]) for r in self.reports[1]["results"]], [(new, 18 * 60)])
         self.exit = {}
         self.check(now=NOW + timedelta(hours=25))
         self.assertEqual(self.waiting, [])
@@ -125,6 +133,8 @@ class Check(unittest.TestCase):
         self.check(now=NOW + timedelta(hours=6, minutes=5))
         self.assertEqual((len(self.judged), self.waiting), (3, []))
         self.assertIn("try again in about 2 hours", self.reports[0]["text"])
+        self.assertEqual([(r["status"], r.get("retry_minutes")) for p in self.reports for r in p["results"]],
+                         [("waiting", 120), ("waiting", 120), ("failed", None)])
         self.assertIn("I stopped trying", self.reports[2]["text"])
 
     def test_an_expired_login_is_told_once_and_counts_no_try(self):
@@ -134,7 +144,9 @@ class Check(unittest.TestCase):
             self.assertEqual(list((self.root / "proposals").glob("*.json")), [])
         self.check(now=NOW + timedelta(minutes=61 * 3 + 30))  # resting
         self.assertEqual((len(self.judged), self.waiting), (4, [REEL]))
-        report, = self.reports
+        report, *later = self.reports
+        self.assertEqual([p["text"] for p in later], ["", "", ""])
+        self.assertTrue(all(r["status"] == "waiting" and r["retry_minutes"] == 60 for p in self.reports for r in p["results"]))
         self.assertIn("claude auth login", report["text"])
         self.assertNotIn("usage limit", report["text"])
         self.assertFalse(report["quiet"])
@@ -159,7 +171,9 @@ class Check(unittest.TestCase):
         self.check(busy=True)
         self.output, self.exit = "another video-digest command is already running; wait", {"instagram": 1}
         self.check()
-        self.assertEqual((self.reports, self.waiting), ([], [REEL]))
+        report, = self.reports
+        self.assertEqual((report["text"], self.waiting), ("", [REEL]))
+        self.assertEqual([(r["status"], r["retry_minutes"]) for r in report["results"]], [("waiting", 5)])
 
 
 class Claude(unittest.TestCase):

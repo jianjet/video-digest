@@ -40,6 +40,8 @@ DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0)
 VERDICTS = ("works", "partly", "broken", "needs", "untestable")
 CLAIMS = ("yes", "partly", "no", "unknown")
 LOGIN_POLL = 15        # seconds between looks at the Continue / Stop answer
+RUN_EXTRA = 20         # minutes on top of SANDBOX_MAX_MINUTES: starting the VM, the records, Claude's last words, the revert
+RUN_TRIES = 3          # failed tries of one tool, then it is no longer offered
 LOGIN_LIMIT = 30 * 60  # then the test ends with "needs login"
 SHOW = 8000            # characters of a step's output shown to Claude (all of it goes to the report)
 ODD_PREFIXES = ("/etc/", "/root/", "/home/")
@@ -698,6 +700,10 @@ def key_reason(cfg, missing):
     return f"a key is missing: put {' and '.join(todo)} on your PC, then I offer the test again"
 
 
+def given_up(state):
+    return state.get("fails", 0) >= RUN_TRIES
+
+
 def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=notify, send=send_proposal, now=None):
     now = now or datetime.now(timezone.utc)
     day = local_day(now)
@@ -729,7 +735,9 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
         job = f"{day}-{slug(item.tool)}-{uuid.uuid4().hex[:8]}"
         write_active(cfg, {"id": item.id, "tool": item.tool, "job": job, "run_dir": str(run_dir), "steps": 0, "seq": 0,
                            "deadline": time.time() + int(float(cfg.get("SANDBOX_MAX_MINUTES") or 30)) * 60})
-        proxy, finish, problem, stop_batch = None, None, None, False
+        proxy, finish, problem, stop_batch, login = None, None, None, False, False
+        safe_notify(notify, "started", {"id": item.id, "tool": item.tool,
+                                        "minutes": int(float(cfg.get("SANDBOX_MAX_MINUTES") or 30)) + RUN_EXTRA}, cfg)
         try:
             vm.revert()
             proxy = start_proxy(cfg, run_dir / "proxy.jsonl")
@@ -744,6 +752,10 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
                 try:
                     claude(test_prompt(item, pre, run_dir), cfg, allowed_tools(run_dir), cwd=str(run_dir),
                            deny=test_deny(cfg))
+                except ClaudeLogin as exc:
+                    log(f"{item.tool}: {exc}")
+                    problem, stop_batch, login = "Claude on your PC needs you to log in again (in a cmd window: " \
+                                                 "claude auth login)", True, True
                 except Exception as exc:
                     problem, stop_batch = f"Claude could not run the test: {exc}", True
                 after, _, _ = request(cfg, vm, {"kind": "record"}, 600)
@@ -762,9 +774,13 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
             clear_boxes(cfg)
             active_path(cfg).unlink(missing_ok=True)
         if problem or not finish:
-            text = f"Sandbox test of {item.tool} did not run properly: {problem or 'the test ended without a verdict'}. " \
-                   f"It stays queued; tap Run all again when it is fixed."
-            safe_notify(notify, "error", {"id": item.id, "tool": item.tool, "text": text}, cfg)
+            state["fails"] = state.get("fails", 0) + (0 if login else 1)  # a login is not the tool's fault
+            state["failed_for"], state["offer_again"] = item.approved_at, True
+            sq.write_state(state_dir, item.id, state)
+            after = f"That was try {state['fails']} of {RUN_TRIES}, so I stop offering it." if given_up(state) else \
+                "Nothing runs by itself: I ask you again within about 30 minutes, and you can tap Run all then."
+            text = f"The test of {item.tool} did not run properly: {problem or 'it ended without a verdict'}. {after}"
+            safe_notify(notify, "error", {"id": item.id, "tool": item.tool, "text": text, "will_retry": False}, cfg)
             if stop_batch:
                 break
             continue
@@ -816,9 +832,11 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
     missing = {i.id: missing_keys(cfg, states[i.id]["precheck"]) for i in items}
     to_run = [i for i in items if sq.run_ready(i, now) and states[i.id].get("ran_for") != i.approved_at]
     pending = [i for i in items if i.state == "waiting" or (i.state == "approved" and not sq.run_ready(i, now))
-               or (i in to_run and missing[i.id])]
+               or (i in to_run and missing[i.id]) or states[i.id].get("failed_for", "") == i.approved_at]
+    pending = [i for i in pending if not given_up(states[i.id])]
     # told once, and again when a key the tool waits for was added or went missing
-    if any(sq.needs_notice(i, states[i.id], now) or missing[i.id] != states[i.id].get("keys_missing", []) for i in pending):
+    if any(sq.needs_notice(i, states[i.id], now) or states[i.id].get("offer_again")
+           or missing[i.id] != states[i.id].get("keys_missing", []) for i in pending):
         shown = []
         for i in pending:
             pre, lacks = states[i.id]["precheck"], missing[i.id]
@@ -831,6 +849,7 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
         for i in pending:
             states[i.id]["notified_at"] = now.isoformat()
             states[i.id]["keys_missing"] = missing[i.id]
+            states[i.id].pop("offer_again", None)
             sq.write_state(state_dir, i.id, states[i.id])
     for i in pending:  # shown once in the list above, then filed: they cannot be tested as they are
         pre = states[i.id]["precheck"]

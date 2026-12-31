@@ -223,13 +223,21 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
     if resting(state, "claude_rests_until", now) or busy():
         return 0
     links = group_links(call({"kind": "next"}, cfg).get("links") or [])
+    results, lines, blocked, quiet = [], [], None, False
     if resting(state, "instagram_rests_until", now):
+        skipped = [u for k, v in links.items() if k[0] == "instagram" for u in v]
         links = {k: v for k, v in links.items() if k[0] != "instagram"}
+        told = state.get("rest_told", [])
+        left = datetime.fromisoformat(state["instagram_rests_until"]) - now
+        results += waiting([u for u in skipped if u not in told], "Instagram is resting after a login wall or a rate limit",
+                           left)
+        state["rest_told"] = skipped
+    else:
+        state.pop("rest_told", None)
     if not links:
-        return 0
+        return report(state, cfg, call, results, lines, quiet) if results else 0
     sb.log(f"{len(links)} link(s) waiting: {' '.join(u for v in links.values() for u in v)}")
 
-    results, lines, blocked = [], [], None
     for insta in (True, False):  # Instagram on its own: a login wall there says nothing about the other sites
         batch = {k: v for k, v in links.items() if (k[0] == "instagram") == insta}
         todo = [v[0] for k, v in batch.items() if not is_read(root, *k)]
@@ -237,11 +245,18 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
         if output:
             sb.log(output.strip())
         if "already running" in output:
-            return 0  # started by hand a moment ago; everything keeps its place
+            results += waiting([u for v in batch.values() for u in v], "Another video-digest job is running on the PC",
+                               timedelta(minutes=5))
+            return report(state, cfg, call, results, lines, quiet)  # started by hand a moment ago; all keep their place
         if insta and code in (EXIT_LOGIN, EXIT_RATE):
             blocked = code
         for key, urls in batch.items():
-            if is_read(root, *key) or (insta and blocked):
+            if is_read(root, *key):
+                continue
+            if insta and blocked:
+                results += waiting(urls, "Instagram wants a login again on the PC" if blocked == EXIT_LOGIN else
+                                   "Instagram asked to slow down", INSTAGRAM_REST)
+                state.setdefault("rest_told", []).extend(urls)
                 continue
             why = why_not(output, key[1])
             results += [{"url": u, "status": "failed", "note": why} for u in urls]
@@ -253,7 +268,6 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
                      "⚠️ Instagram asked me to slow down. Your links are kept, and I try again tomorrow.")
 
     ready = {k: v for k, v in links.items() if is_read(root, *k)}
-    quiet = False
     if ready:
         items = [{"folder": f, "id": c, "url": v[0]} for (f, c), v in ready.items()]
         before = proposal_files()
@@ -270,12 +284,15 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
                     lines.append("⚠️ Claude on your PC needs you to log in again. On the PC, open a cmd window and run: "
                                  "claude auth login. Your videos are kept and I try again within an hour.")
                 state["login_told"] = True
+                results += waiting(urls, "Claude on the PC needs a new login: claude auth login", LOGIN_REST)
             else:
                 tries = state.setdefault("claude_tries", {})
                 for u in urls:
                     tries[u] = tries.get(u, 0) + 1
                 given_up = [u for u in urls if tries[u] >= CLAUDE_TRIES]
                 results += [{"url": u, "status": "failed", "note": "Claude did not finish"} for u in given_up]
+                results += waiting([u for u in urls if u not in given_up],
+                                   "Claude could not finish, often because of the usage limit", CLAUDE_REST)
                 for u in given_up:
                     tries.pop(u)
                 state["claude_rests_until"] = (now + CLAUDE_REST).isoformat()
@@ -300,6 +317,17 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
                 lines.insert(0, f"{head}: nothing new for your notes." + (f"\n{why}" if why else ""))
             if refused:
                 lines.append(f"⚠️ {count(len(refused), 'idea', 'ideas')} could not be sent. The files are in {root / 'proposals'}")
+    return report(state, cfg, call, results, lines, quiet)
+
+
+def waiting(urls, why, rest):
+    """Report entries for links that keep their place on the list, and when the PC tries them again."""
+    return [{"url": u, "status": "waiting", "note": why[:200], "retry_minutes": max(1, round(rest.total_seconds() / 60))}
+            for u in urls]
+
+
+def report(state, cfg, call, results, lines, quiet):
+    """Tells n8n how it went. Saved first: a report that does not arrive is sent at the next check."""
     if results or lines:
         state["report"] = {"kind": "done", "results": results, "text": "\n\n".join(lines), "quiet": quiet}
     save_state(state)

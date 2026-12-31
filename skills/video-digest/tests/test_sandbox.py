@@ -497,6 +497,56 @@ class Run(unittest.TestCase):
         self.assertEqual((vm.calls, self.notices, self.sent), ([], [], []))
         self.assertNotIn("ran_for", sq.read_state(self.sandbox_dir / "state", "q1"))
 
+    def test_a_test_says_when_it_starts_and_a_lost_receipt_stops_nothing(self):
+        self.item()
+        vm = FakeVm()
+        self.run_all(vm)
+        self.assertEqual(self.notices[0], ("started", {"id": "q1", "tool": "ripgrep", "minutes": 50}))
+        self.item("q2", tool="jq")
+        seen = []
+
+        def notify(kind, payload, cfg):
+            seen.append(kind)
+            if kind == "started":
+                raise RuntimeError("cannot reach n8n")
+
+        def claude(prompt, cfg, allowed, cwd=None, **kw):
+            sandbox.cmd_finish(cfg, "works", "yes", "ok")
+        self.assertEqual(sandbox.cmd_run(self.cfg, vm=FakeVm(), start_proxy=lambda cfg, log: FakeProxy(log), claude=claude,
+                                         notify=notify, send=lambda *a: None), 0)
+        self.assertIn("result", seen)
+
+    def test_a_failed_test_is_offered_again_three_times_and_never_starts_itself(self):
+        def broken(*a, **k):
+            raise RuntimeError("usage limit")
+
+        def check():
+            runs, shown = [], []
+            sandbox.cmd_check(self.cfg, precheck=None, start_run=runs.append,
+                              notify=lambda kind, payload, cfg: shown.append((kind, payload["items"][0]["id"])))
+            return runs, shown
+
+        def tap(n):  # Run all: n8n writes a new approval time
+            f = self.clone / "video-digest" / "test-queue" / "q1.json"
+            item = json.loads(f.read_text(encoding="utf-8"))
+            item["queued_at"] = "q"
+            item["approved_at"] = (datetime.now(timezone.utc) - timedelta(minutes=30 - n)).isoformat()
+            f.write_text(json.dumps(item), encoding="utf-8")
+        self.item()
+        state = self.sandbox_dir / "state"
+        sq.write_state(state, "q1", {**sq.read_state(state, "q1"), "queued_at": "q"})
+        tap(0)
+        self.run_all(FakeVm(), claude=unittest.mock.Mock(side_effect=sandbox.ClaudeLogin("over")))
+        self.assertIn("claude auth login", self.notices[-1][1]["text"])  # and it counts as no try
+        for n in range(1, 4):
+            tap(n)
+            self.run_all(FakeVm(), claude=broken)
+            kind, payload = self.notices[-1]
+            self.assertEqual((kind, payload["id"], payload["tool"], payload["will_retry"]), ("error", "q1", "ripgrep", False))
+            self.assertIn("I ask you again" if n < 3 else "stop offering", payload["text"])
+            self.assertEqual(check(), ([], [("waiting", "q1")] if n < 3 else []))
+            self.assertEqual(check(), ([], []))
+
     def test_the_test_prompt_limits_spending(self):
         text = sandbox.test_prompt(sq.QueueItem(id="a", tool="x"), {}, Path("/r"))
         self.assertIn("at most 1 USD", text)
@@ -533,8 +583,8 @@ class Run(unittest.TestCase):
         self.item("q2", tool="jq")
         vm = FakeVm(ready=False)
         self.run_all(vm)
-        self.assertEqual([k for k, _ in self.notices], ["error", "error"])  # a setup problem, not a verdict on the tool
-        self.assertIn("VM not answering", self.notices[0][1]["text"])
+        self.assertEqual([k for k, _ in self.notices], ["started", "error"] * 2)  # a setup problem, not a verdict on the tool
+        self.assertIn("VM not answering", self.notices[1][1]["text"])
         self.assertEqual(self.sent, [])  # nothing proposed to the Brain
         self.assertEqual(vm.calls.count("revert"), 4)
 
@@ -814,8 +864,8 @@ class ReviewFixesRun(Run):
             raise RuntimeError("claude exited 1: usage limit reached")
         self.run_all(vm, claude=limit)
         self.assertEqual(vm.calls.count("revert"), 2)  # q2 never started
-        self.assertEqual([k for k, _ in self.notices], ["error"])
-        self.assertIn("usage limit", self.notices[0][1]["text"])
+        self.assertEqual([k for k, _ in self.notices], ["started", "error"])
+        self.assertIn("usage limit", self.notices[1][1]["text"])
         self.assertEqual(self.sent, [])
 
     def test_i10_parallel_steps_get_different_numbers(self):
