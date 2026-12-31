@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Sandbox: a tool whose key is not in `keys.env` yet is shown as "needs something first" with the key's name, not as ready. It stays queued, and is offered again by itself once the key is there. A test uses the tool's own spend limit, at most 1 USD.
 - An expired Claude login on the PC is named as such: the inbox asks once in Telegram for `claude auth login`, keeps the videos and tries again every hour; a sandbox pre-check waits instead of filing the tool as "needs". Errors from headless Claude carry what it printed on stdout too.
 - Share a video from the phone: a link sent to the new n8n workflow "Link Inbox" is read by the PC within about 5 minutes (`scripts/inbox.py check`, Task Scheduler), judged by headless Claude with narrow permissions, and what is new arrives in Telegram for Approve. Settings `INBOX_*`; setup in SETUP step 8.
 - Approve no longer refuses a video proposal because a conversation point was added to the note: `brain.py` sends `base_content`, and n8n refuses only when the video part changed. The current conversation part is always kept, also when a new note's path was taken by a conversation-only note. The repo copy of the workflow has "Keep Conversation Part" now.

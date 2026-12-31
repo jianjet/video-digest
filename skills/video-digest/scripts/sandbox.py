@@ -659,6 +659,26 @@ def safe_notify(notify, kind, payload, cfg):
         log(f"not sent to Telegram ({kind}): {exc}")
 
 
+def key_values(cfg, pre):
+    """{name: value} of the keys this tool gets; the value is empty when the user has not added it yet."""
+    keys = {**vd_config.read_env_file(sandbox_dir(cfg) / "keys.env"), "VM_ANTHROPIC_KEY": cfg.get("VM_ANTHROPIC_KEY", "")}
+    needed = list(pre.get("keys") or []) + (["VM_ANTHROPIC_KEY"] if pre.get("claude_tool") else [])
+    return {k: keys.get(k) or "" for k in needed}
+
+
+def missing_keys(cfg, pre):
+    """Names of the keys a testable tool still waits for."""
+    return sorted(k for k, v in key_values(cfg, pre).items() if not v) if pre.get("verdict") == "test" else []
+
+
+def key_reason(cfg, missing):
+    env = [k for k in missing if k == "VM_ANTHROPIC_KEY"]
+    own = [k for k in missing if k != "VM_ANTHROPIC_KEY"]
+    todo = [f"{', '.join(names)} in {where}" for names, where in
+            ((own, sandbox_dir(cfg) / "keys.env"), (env, "the .env file of video-digest")) if names]
+    return f"a key is missing: put {' and '.join(todo)} on your PC, then I offer the test again"
+
+
 def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=notify, send=send_proposal, now=None):
     now = now or datetime.now(timezone.utc)
     day = local_day(now)
@@ -670,6 +690,9 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
         state = sq.read_state(state_dir, i.id)
         pre = state.get("precheck") or {}
         if sq.run_ready(i, now) and pre.get("verdict") == "test" and state.get("ran_for") != i.approved_at:
+            if missing := missing_keys(cfg, pre):
+                log(f"{i.tool}: stays queued, waits for {', '.join(missing)}")  # check tells the user
+                continue
             ready.append((i, pre, state))
     if not ready:
         return 0
@@ -678,21 +701,12 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
         safe_notify(notify, "error", {"text": "Sandbox tests stopped: the VM is not on its host-only network, so it "
                                               "could reach the home network. Nothing was run."}, cfg)
         return 1
-    keys = vd_config.read_env_file(sandbox_dir(cfg) / "keys.env")
     clear_boxes(cfg)
     for item, pre, state in ready:
         state["ran_for"] = item.approved_at  # one run per Run all tap, whatever happens below
         sq.write_state(state_dir, item.id, state)
         run_dir = unique_dir(results_dir(cfg), f"{day}-{slug(item.tool)}")
         changes = {"packages": {}, "files": [], "processes": []}
-        needed = list(pre.get("keys", [])) + (["VM_ANTHROPIC_KEY"] if pre.get("claude_tool") else [])
-        source = {**keys, "VM_ANTHROPIC_KEY": cfg.get("VM_ANTHROPIC_KEY", "")}
-        missing = [k for k in needed if not source.get(k)]
-        if missing:
-            where = " and ".join(sorted({".env" if k == "VM_ANTHROPIC_KEY" else "keys.env" for k in missing}))
-            finish = {"verdict": "needs", "claim": "unknown", "summary": f"needs {', '.join(missing)} in {where} first"}
-            finish_tool(cfg, item, pre, finish, run_dir, changes, notify, send, day)
-            continue
         job = f"{day}-{slug(item.tool)}-{uuid.uuid4().hex[:8]}"
         write_active(cfg, {"id": item.id, "tool": item.tool, "job": job, "run_dir": str(run_dir), "steps": 0, "seq": 0,
                            "deadline": time.time() + int(float(cfg.get("SANDBOX_MAX_MINUTES") or 30)) * 60})
@@ -705,8 +719,8 @@ def cmd_run(cfg, vm=None, start_proxy=start_proxy, claude=run_claude, notify=not
                 problem = "VM not answering: the sandbox agent never started; nothing was tested"
             else:
                 before = settled_record(cfg, vm)
-                for name in needed:
-                    _, n, active = request(cfg, vm, {"kind": "put-secret", "name": name, "value": source[name]}, 60)
+                for name, value in key_values(cfg, pre).items():
+                    _, n, active = request(cfg, vm, {"kind": "put-secret", "name": name, "value": value}, 60)
                     forget_request(cfg, active["job"], n)
                 try:
                     claude(test_prompt(item, pre, run_dir), cfg, allowed_tools(run_dir), cwd=str(run_dir),
@@ -780,14 +794,22 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
         sq.write_state(state_dir, item.id, state)
 
     items = [i for i in items if i.id in states]
-    pending = [i for i in items if i.state == "waiting" or (i.state == "approved" and not sq.run_ready(i, now))]
-    if any(sq.needs_notice(i, states[i.id], now) for i in pending):
-        safe_notify(notify, "waiting", {"items": [
-            {"id": i.id, "tool": i.tool, "verdict": states[i.id]["precheck"].get("verdict"),
-             "reason": states[i.id]["precheck"].get("reason", ""), "keys": states[i.id]["precheck"].get("keys", []),
-             "red_flags": states[i.id]["precheck"].get("red_flags", [])} for i in pending]}, cfg)
+    missing = {i.id: missing_keys(cfg, states[i.id]["precheck"]) for i in items}
+    to_run = [i for i in items if sq.run_ready(i, now) and states[i.id].get("ran_for") != i.approved_at]
+    pending = [i for i in items if i.state == "waiting" or (i.state == "approved" and not sq.run_ready(i, now))
+               or (i in to_run and missing[i.id])]
+    # told once, and again when a key the tool waits for was added or went missing
+    if any(sq.needs_notice(i, states[i.id], now) or missing[i.id] != states[i.id].get("keys_missing", []) for i in pending):
+        shown = []
+        for i in pending:
+            pre, lacks = states[i.id]["precheck"], missing[i.id]
+            shown.append({"id": i.id, "tool": i.tool, "verdict": "needs" if lacks else pre.get("verdict"),
+                          "reason": key_reason(cfg, lacks) if lacks else pre.get("reason", ""),
+                          "keys": [] if lacks else pre.get("keys", []), "red_flags": pre.get("red_flags", [])})
+        safe_notify(notify, "waiting", {"items": shown}, cfg)
         for i in pending:
             states[i.id]["notified_at"] = now.isoformat()
+            states[i.id]["keys_missing"] = missing[i.id]
             sq.write_state(state_dir, i.id, states[i.id])
     for i in pending:  # shown once in the list above, then filed: they cannot be tested as they are
         pre = states[i.id]["precheck"]
@@ -798,7 +820,7 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
                                            "refused": [], "oddities": [], "report": ""}, cfg)
             states[i.id]["filed"] = True
             sq.write_state(state_dir, i.id, states[i.id])
-    if any(sq.run_ready(i, now) and states[i.id].get("ran_for") != i.approved_at for i in items):
+    if any(not missing[i.id] for i in to_run):
         start_run(cfg)
     return 0
 

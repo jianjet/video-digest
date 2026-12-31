@@ -18,6 +18,10 @@ Rules:
 - API keys named in the plan are in files `/run/vd-secrets/<NAME>` (for example
   `--cmd 'export HIGGSFIELD_API_KEY="$(cat /run/vd-secrets/HIGGSFIELD_API_KEY)" && <tool command>'`, all inside
   the single quotes). Never print a key's value.
+- A key can cost the user money. When the tool has a spend limit of its own (look in its `--help` for an option such as
+  `--max-cost`, or its settings), set it so that the whole test spends at most 1 USD, and pick its cheapest model and
+  the smallest example that shows the claim. No such option: one small example, once.
+- Never put a key into a website, a form, a prompt, a file outside `/run/vd-secrets`, or anything the tool prints or saves.
 - If a step needs the user to log in to an account in a browser, open the page in the VM's browser, then call
   `wait-login`. "continue" means the user logged in; "stop" or "timeout" means finish with verdict needs.
 - Never create an account, never type a password or a code, never pay for anything. If the tool needs payment,

@@ -87,6 +87,36 @@ class Queue(unittest.TestCase):
         self.check()
         self.assertEqual((self.prechecked, [k for k, _ in self.notices]), (["q1"], ["waiting"]))
 
+    def test_a_missing_key_is_named_once_and_the_tool_is_offered_when_it_is_there(self):
+        self.queue("q1")
+
+        def check(minutes):
+            def precheck(item, cfg):
+                self.prechecked.append(item.id)
+                return {"verdict": "test", "reason": "looks fine", "keys": ["TOOL_KEY"]}
+            sandbox.cmd_check(self.cfg, now=NOW + timedelta(minutes=minutes), precheck=precheck,
+                              notify=lambda kind, payload, cfg: self.notices.append((kind, payload)),
+                              start_run=lambda cfg: self.runs.append(1))
+        check(0)
+        check(30)
+        (kind, payload), = self.notices  # once, and never filed as a result
+        shown = payload["items"][0]
+        self.assertEqual((kind, shown["verdict"], shown["keys"]), ("waiting", "needs", []))
+        self.assertIn("TOOL_KEY", shown["reason"])
+        self.assertIn("keys.env", shown["reason"])
+        self.queue("q1", state="approved", approved_at=(NOW + timedelta(minutes=40)).isoformat())  # an old button
+        check(45)
+        self.assertEqual((len(self.notices), self.runs), (1, []))
+        self.queue("q1")
+        (self.sandbox_dir / "keys.env").write_text("TOOL_KEY=\n", encoding="utf-8")  # an empty value is no key
+        check(60)
+        self.assertEqual(len(self.notices), 1)
+        (self.sandbox_dir / "keys.env").write_text("TOOL_KEY=x1\n", encoding="utf-8")
+        check(90)
+        check(120)
+        self.assertEqual([p["items"][0]["verdict"] for _, p in self.notices], ["needs", "test"])
+        self.assertEqual(self.prechecked, ["q1"])
+
     def test_logon_announces_again(self):
         self.queue("q1")
         self.check()
@@ -440,14 +470,17 @@ class Run(unittest.TestCase):
         self.assertEqual(got["verdict"], "needs")
         self.assertIn("pre-check failed", got["reason"])
 
-    def test_a_missing_key_needs_it_and_starts_no_vm(self):
+    def test_a_missing_key_starts_no_vm_and_keeps_the_tool_queued(self):
         self.item(keys=["HIGGSFIELD_API_KEY"])
         vm = FakeVm()
         self.run_all(vm)
-        self.assertEqual(vm.calls, [])
-        self.assertEqual(self.notices[0][0], "result")
-        self.assertEqual(self.notices[0][1]["verdict"], "needs")
-        self.assertIn("HIGGSFIELD_API_KEY", self.notices[0][1]["summary"])
+        self.assertEqual((vm.calls, self.notices, self.sent), ([], [], []))
+        self.assertNotIn("ran_for", sq.read_state(self.sandbox_dir / "state", "q1"))
+
+    def test_the_test_prompt_limits_spending(self):
+        text = sandbox.test_prompt(sq.QueueItem(id="a", tool="x"), {}, Path("/r"))
+        self.assertIn("at most 1 USD", text)
+        self.assertIn("Never put a key into a website", text)
 
     def test_a_vm_on_nat_stops_everything_before_revert(self):
         self.item()
@@ -820,6 +853,8 @@ class ReviewFixesQueue(Queue):
 
     def test_i1_the_waiting_notice_shows_keys_and_red_flags(self):
         self.queue("q1")
+        (self.sandbox_dir / "keys.env").parent.mkdir(parents=True, exist_ok=True)
+        (self.sandbox_dir / "keys.env").write_text("HIGGSFIELD_API_KEY=x1\n", encoding="utf-8")
         self.check_with(keys=["HIGGSFIELD_API_KEY"], red_flags=["installer pipes a script into sudo"])
         item = self.notices[0][1]["items"][0]
         self.assertEqual((item["keys"], item["red_flags"]), (["HIGGSFIELD_API_KEY"], ["installer pipes a script into sudo"]))
