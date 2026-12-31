@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,7 @@ INSTAGRAM_REST = timedelta(hours=24)    # after a login wall or rate limit: neve
 CLAUDE_REST = timedelta(hours=2)        # after a failed Claude run (often the usage limit)
 LOGIN_REST = timedelta(hours=1)         # after "log in again": only the user can fix it
 CLAUDE_TRIES = 3
+ALIVE_EVERY = 300                       # seconds between signs of life while a long run keeps new checks from starting
 EXIT_LOGIN, EXIT_RATE = 3, 4
 
 
@@ -207,6 +209,42 @@ def in_order(files, names):
     return sorted(files, key=lambda f: (rank.get(f.name, len(rank)), f.name))
 
 
+# ---------- sign of life ----------
+
+def alive(cfg, call=call):
+    """Tells n8n that this PC is on, so that silence means it is off. Never stops or delays the check for long."""
+    failed = inbox_dir() / "alive-failed"  # logged once, until it works again
+    try:
+        try:
+            call({"kind": "alive"}, cfg, timeout=10)
+        except json.JSONDecodeError:
+            pass  # n8n answered, only not in JSON
+        failed.unlink(missing_ok=True)
+    except Exception as exc:
+        with contextlib.suppress(OSError):
+            if not failed.exists():
+                failed.parent.mkdir(parents=True, exist_ok=True)
+                failed.write_text("", encoding="utf-8")
+                sb.log(f"sign of life not sent: {exc}")
+
+
+@contextlib.contextmanager
+def keep_alive(cfg, every=ALIVE_EVERY, alive=alive):
+    """A sign of life every few minutes while the block runs."""
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(every):
+            alive(cfg)
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=15)
+
+
 # ---------- check ----------
 
 def count(n, one, many):
@@ -344,8 +382,10 @@ def main(argv=None):
     ap.parse_args(argv)
     sb.LOG_FILE = inbox_dir() / "inbox.log"
     try:
-        with vd.one_at_a_time(inbox_dir()):
-            return cmd_check(vd_config.load())
+        cfg = vd_config.load()
+        alive(cfg)  # before the lock, a rest or a digest started by hand can end this check early
+        with vd.one_at_a_time(inbox_dir()), keep_alive(cfg):
+            return cmd_check(cfg)
     except ValueError as exc:
         if "already running" in str(exc):
             return 0  # the last check is still reading

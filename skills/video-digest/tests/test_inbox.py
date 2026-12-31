@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from datetime import datetime, timedelta, timezone
@@ -174,6 +176,45 @@ class Check(unittest.TestCase):
         report, = self.reports
         self.assertEqual((report["text"], self.waiting), ("", [REEL]))
         self.assertEqual([(r["status"], r["retry_minutes"]) for r in report["results"]], [("waiting", 5)])
+
+
+class Alive(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = unittest.mock.patch.dict(os.environ, {"VIDEO_DIGEST_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_a_failed_sign_of_life_is_logged_once_and_never_raises(self):
+        with unittest.mock.patch.object(inbox.sb, "log") as log:
+            down = unittest.mock.Mock(side_effect=RuntimeError("cannot reach n8n"))
+            inbox.alive({}, call=down)
+            inbox.alive({}, call=down)
+            self.assertEqual(log.call_count, 1)
+            down.assert_called_with({"kind": "alive"}, {}, timeout=10)
+            inbox.alive({}, call=unittest.mock.Mock(side_effect=json.JSONDecodeError("x", "", 0)))  # an answer all the same
+            inbox.alive({}, call=down)
+            self.assertEqual(log.call_count, 2)
+
+    def test_it_goes_on_during_a_long_run_and_stops_with_it(self):
+        beats, two = [], threading.Event()
+
+        def alive(cfg):
+            beats.append(1)
+            if len(beats) == 2:
+                two.set()
+        with self.assertRaises(KeyError), inbox.keep_alive({}, every=0.01, alive=alive):
+            self.assertTrue(two.wait(5))
+            raise KeyError
+        n = len(beats)
+        time.sleep(0.05)
+        self.assertEqual(len(beats), n)
+
+    def test_it_is_sent_even_when_another_check_holds_the_lock(self):
+        with unittest.mock.patch.object(inbox, "alive") as alive, inbox.vd.one_at_a_time(inbox.inbox_dir()):
+            self.assertEqual(inbox.main(["check"]), 0)
+        self.assertEqual(alive.call_count, 1)
 
 
 class Claude(unittest.TestCase):
