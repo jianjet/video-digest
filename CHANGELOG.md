@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- The approval message says when a sandbox test of the note's tools can follow (repo copy synced with the live workflow).
 - Sandbox: a tool whose key is not in `keys.env` yet is shown as "needs something first" with the key's name, not as ready. It stays queued, and is offered again by itself once the key is there. A test uses the tool's own spend limit, at most 1 USD.
 - An expired Claude login on the PC is named as such: the inbox asks once in Telegram for `claude auth login`, keeps the videos and tries again every hour; a sandbox pre-check waits instead of filing the tool as "needs". Errors from headless Claude carry what it printed on stdout too.
 - Share a video from the phone: a link sent to the new n8n workflow "Link Inbox" is read by the PC within about 5 minutes (`scripts/inbox.py check`, Task Scheduler), judged by headless Claude with narrow permissions, and what is new arrives in Telegram for Approve. Settings `INBOX_*`; setup in SETUP step 8.

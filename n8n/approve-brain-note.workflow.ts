@@ -36,7 +36,9 @@ const askApproval = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config
   resource: 'message', operation: 'sendAndWait', chatId,
   message: expr("🎬 *From a video*, {{ $json.action === 'create' ? 'new note' : 'adds to a note you have' }}:\n{{ String($json.title || '')" + MD
     + " }}\n\n{{ String($json.summary || '')" + MD + " }}\n\nSource:\n{{ ($json.sources || []).map(s => String(s)" + MD + ").slice(0, 8).join('\\n') }}"
-    + "\n\n✅ Approve: I save it in {{ String($json.path || '')" + MD + " }}\n❌ Reject: nothing is saved, and similar ideas come later next time"),
+    + "\n\n✅ Approve: I save it in {{ String($json.path || '')" + MD
+    + " }}{{ ($json.try_now || []).length ? '\\n🧪 Then I ask if your PC should safely test ' + $json.try_now.slice(0, 3).map(t => String(t.tool || '')" + MD
+    + ").join(', ') : '' }}\n❌ Reject: nothing is saved, and similar ideas come later next time"),
   responseType: 'approval', chatApproval: true,
   approvalOptions: { values: { approvalType: 'double', approveLabel: '✅ Approve', disapproveLabel: '❌ Reject' } },
   options: { appendAttribution: false, limitWaitTime: { values: { limitType: 'afterTimeInterval', resumeAmount: 7, resumeUnit: 'days' } } } }, credentials: tgCred } });
