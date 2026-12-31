@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Note updates that come from a sandbox test carry `origin: test`, so Telegram need not call them "From a video".
 - `inbox.py check` sends n8n a sign of life every 5 minutes, also during a long run, so that silence means the PC is off.
 - Receipts: `sandbox.py` tells n8n when a test starts and how long it can take, and `inbox.py` reports links that keep waiting, with the reason and when they are tried again.
 - A sandbox test that did not run properly is offered again at the next check (it used to take 12 hours), at most 3 failed tries per tool; an expired Claude login is not counted.

@@ -630,7 +630,7 @@ def brain_update(cfg, item, finish, day):
                     "content": "\n".join(lines) + "\n",
                     "sources": list(dict.fromkeys(s for s in (item.source, item.link) if s)),
                     "id": f"{day}-tested-{slug(item.tool)}"}
-        return brain.check(proposal, "Topics", clone)
+        return {**brain.check(proposal, "Topics", clone), "origin": "test"}  # n8n words its message by it
     return None
 
 

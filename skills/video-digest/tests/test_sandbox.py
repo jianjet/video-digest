@@ -573,6 +573,7 @@ class Run(unittest.TestCase):
         self.assertIn("ripgrep 14", report)  # package installed, from the before/after diff
         self.assertIn("rg --version", report)
         proposal = self.sent[0]
+        self.assertEqual(proposal["origin"], "test")
         self.assertEqual((proposal["action"], proposal["path"]), ("update", "Topics/ai/cli-tools.md"))
         section = proposal["content"].split("## ripgrep")[1].split("## jq")[0]
         self.assertIn("- Tested", section)
