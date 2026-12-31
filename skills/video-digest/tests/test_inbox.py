@@ -179,10 +179,11 @@ class Claude(unittest.TestCase):
         self.assertIn("/.env)", denied)
 
     def test_the_prompt_has_no_open_placeholders(self):
-        text = inbox.make_prompt([{"folder": "instagram", "id": "AAA", "url": REEL}], Path("/out"))
-        for name in ("{SKILL}", "{SCRIPTS}", "{ROOT}", "{TODAY}"):
+        text = inbox.make_prompt([{"folder": "instagram", "id": "AAA", "url": REEL}], Path("/out"), Path("/b/Brain"))
+        for name in ("{SKILL}", "{SCRIPTS}", "{ROOT}", "{TODAY}", "{BRAIN}"):
             self.assertNotIn(name, text)
         self.assertIn(json.dumps(REEL), text)
+        self.assertIn("/b/Brain", text)  # it cannot read .env, so it must be told where the notes are
 
     def test_ranking_follows_claude_then_the_rest(self):
         files = [Path("c.json"), Path("a.json"), Path("b.json")]

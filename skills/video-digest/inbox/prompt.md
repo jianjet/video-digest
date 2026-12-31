@@ -7,6 +7,8 @@ these differences:
   and no text on screen), `{ROOT}/<folder>/frames/<id>/` and `{ROOT}/<folder>/cards/<id>.md`.
 - A video that already has its card was read before and shared again: keep the card and judge it again. The user may want
   a proposal redone because it was refused or never answered.
+- The Brain repo is `{BRAIN}`: the index's note paths (`Topics/...`) are inside it. Read the notes there with the Read tool.
+  Never search for them in other folders, and never judge from an old proposal in `proposals/sent/` instead of the note.
 - `goals.md` is missing: go on without it. Never create it.
 - One or two videos: write the cards yourself. More: subagents as the skill says.
 - Look tools up with WebSearch only; WebFetch is switched off.
