@@ -22,6 +22,11 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 ## Confirmed since (2026-11-29)
 - Approve / Reject taps in Telegram work; Approve Within Chat is on. `Topics/test.md` and `Topics/README.md` are deleted from the Brain.
 
+## Phone inbox, Approve fix, one interest list (2026-12-31)
+- Built from the owner's analyser project, which now also maintains this repo. n8n "video-digest – Link Inbox" (POST `video-digest/links`, same `X-IGD-Secret`) keeps shared links in the data table `video_digest_links`; `scripts/inbox.py check` reads them every 5 minutes. State and log in `~/video-digest/inbox/`.
+- The owner's `Interests.md` (Brain repo) is the one interest list. The Conversations workflows write to it after an Approve.
+- Notes in `Topics/` can hold a conversation part between `%% conversations-start %%` and `%% conversations-end %%`. Only the Conversations workflows write there.
+
 ## Sandbox testing: built, not yet set up live (2026-11-29)
 - Code: `scripts/sandbox.py` (check, run, and the step / screenshot / wait-login / finish commands Claude uses), `sandbox_queue.py`, `sandbox_vm.py`, `sandbox_proxy.py`; in-VM agent and setup in `skills/video-digest/sandbox/agent/`; prompts in `skills/video-digest/sandbox/prompts/`. Offline tests in `tests/test_sandbox.py`.
 - n8n: "video-digest – Approve Brain Note" (now offers Test in sandbox) and "video-digest – Sandbox Tests" exist **inactive** on the owner's n8n at automate.jjet.me (personal project). Their webhook nodes got the wrong credential auto-assigned ("MY Holiday Webhook Secret"): switch to the IGD secret before activating. The live approval workflow the owner uses today must be switched off when the new one is activated (same webhook path).

@@ -159,15 +159,16 @@ def claude_bin(cfg, which=shutil.which, windows=(os.name == "nt")):
     raise RuntimeError(f"{path} is a script, not claude.exe: set CLAUDE_BIN in .env to the claude.exe path")
 
 
-def run_claude(prompt, cfg, allowed, cwd=None, deny=""):
+def run_claude(prompt, cfg, allowed, cwd=None, deny="", model=None, minutes=None):
     """Headless Claude Code on the user's subscription, limited to the tools named in `allowed`, with no MCP servers
-    and the tools named in `deny` refused (deny wins over any allow rule in the user's settings)."""
-    cmd = [claude_bin(cfg), "-p", prompt, "--model", cfg.get("SANDBOX_MODEL") or "sonnet", "--allowedTools", allowed,
+    and the tools named in `deny` refused (deny wins over any allow rule in the user's settings). model and minutes
+    default to the sandbox's."""
+    cmd = [claude_bin(cfg), "-p", prompt, "--model", model or cfg.get("SANDBOX_MODEL") or "sonnet", "--allowedTools", allowed,
            "--strict-mcp-config", "--mcp-config", NO_MCP, "--output-format", "text"]
     if deny:
         cmd += ["--disallowedTools", deny]
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd,
-                          creationflags=NO_WINDOW, timeout=int(float(cfg.get("SANDBOX_MAX_MINUTES") or 30)) * 60 + 300)
+                          creationflags=NO_WINDOW, timeout=int(float(minutes or cfg.get("SANDBOX_MAX_MINUTES") or 30)) * 60 + 300)
     if done.returncode:
         raise RuntimeError(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
     return done.stdout

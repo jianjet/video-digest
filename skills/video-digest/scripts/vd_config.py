@@ -18,6 +18,10 @@ DEFAULTS = {
     "BRAIN_PATH": "",                  # the Topics folder inside the vault, e.g. C:/Users/<you>/Documents/Brain/Topics
     "N8N_WEBHOOK_URL": "",             # https://<your-n8n-domain>/webhook/video-digest/propose
     "IGDIGEST_SECRET": "",             # the X-IGD-Secret header value
+    # links shared from the phone (inbox.py)
+    "INBOX_WEBHOOK_URL": "",           # empty: N8N_WEBHOOK_URL with /links instead of /propose
+    "INBOX_MODEL": "opus",             # judges what is new; the cards of 3 or more videos go to Sonnet subagents
+    "INBOX_MAX_MINUTES": "45",         # minutes for Claude per batch
     # sandbox testing (sandbox.py)
     "VMRUN": r"C:\Program Files\VMware\VMware Workstation\vmrun.exe",
     "VM_VMX": "",                      # the sandbox VM's .vmx file

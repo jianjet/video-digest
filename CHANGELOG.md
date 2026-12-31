@@ -4,6 +4,10 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Share a video from the phone: a link sent to the new n8n workflow "Link Inbox" is read by the PC within about 5 minutes (`scripts/inbox.py check`, Task Scheduler), judged by headless Claude with narrow permissions, and what is new arrives in Telegram for Approve. Settings `INBOX_*`; setup in SETUP step 8.
+- Approve no longer refuses a video proposal because a conversation point was added to the note: `brain.py` sends `base_content`, and n8n refuses only when the video part changed. The current conversation part is always kept, also when a new note's path was taken by a conversation-only note. The repo copy of the workflow has "Keep Conversation Part" now.
+- One interest list: `brain.py index` returns `interests` from `Interests.md` in the Brain repo, and the skill uses it instead of the Areas in goals.md.
+- Telegram messages say where they come from (🎬 video, 🧪 tool test), what each button does and why something was not saved. Confirmations are silent, notices are HTML (a lone `_` no longer stops them), a failed workflow sends an alert, and a proposal without an answer expires after 7 days without counting as a Reject.
 - Docs: SETUP step 7 lists every sandbox setting with its default, the `sandbox.vmx` name the scripts insist on, the VMware shared folders and guest isolation, and the three firewall commands; step 5c says how to find the Telegram chat id. README shows the by-hand sandbox check and the sandbox in "Safety in one look".
 - Sandbox "Tested" proposals carry the whole test summary (trimmed only past 1,500 characters, at the end of a sentence; it was cut at 300, mid-sentence) and list a link once when the source and the official link are the same. The Telegram result summary is trimmed the same way.
 - n8n "Approve Brain Note": the Approve and Test in sandbox messages escape the characters _ * [ and backtick (a summary or title with them used to be refused by Telegram and never arrive); the Saved / Not saved / Stale notices are plain text. Sandbox error notices are plain text too, so `sandbox.py` no longer escapes them.

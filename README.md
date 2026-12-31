@@ -28,14 +28,15 @@ New in 3.0: any link, not only Instagram; only new knowledge is proposed; Telegr
 |---|---|
 | `skills/video-digest` | The whole skill: gets each video (links or a creator's posts), speech-to-text, on-screen text and key frames, then Claude writes the cards and the Brain proposals. Also transcribes any recording on your computer |
 | `skills/video-digest/sandbox` | Sandbox testing: the agent that runs inside the throwaway VM, its setup script, and the prompts Claude follows |
-| `n8n/` | The two n8n workflows (Brain approval, sandbox tests) as Workflow SDK sources |
+| `skills/video-digest/inbox` | Links shared from the phone: the prompt for the Claude that judges them |
+| `n8n/` | The three n8n workflows (Brain approval, link inbox, sandbox tests) as Workflow SDK sources |
 
 ## Safety in one look
 - Runs on your own Windows computer. Instagram goes through a **spare** account logged into Firefox; other sites are read logged out.
 - No passwords, no scripted login, no likes, follows, comments or DMs.
 - Instagram requests go one at a time, seconds apart. A login wall or rate limit stops all Instagram requests.
 - Only text and key frames are kept; frames are deleted once their card exists. Media is deleted after reading. Nothing from the output folder is ever committed.
-- Captions and transcripts are treated as data, never as instructions to Claude.
+- Captions and transcripts are treated as data, never as instructions to Claude. The Claude that judges links shared from the phone runs unattended, so it cannot open web pages, send anything, or read your settings file.
 - **Sandbox:** a tool from a reel is only ever installed in a throwaway VM, which is reset to a clean snapshot before and after every test. The VM has no direct internet: its only way out is a filter on this PC that blocks your home network, your router and the PC itself. The Claude that drives the test runs on this PC but is locked down: it can read only its own test folder and send commands only into the VM; it cannot read your other files, write files, browse or run programs on the PC. Your Claude login never enters the VM, and the scripts refuse to touch any VM but `sandbox.vmx`.
 
 ## Credits
