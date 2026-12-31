@@ -137,6 +137,16 @@ const notifyError = node({
   type: 'n8n-nodes-base.telegram', version: 1.2,
   config: { name: 'Notify Sandbox Error', parameters: { resource: 'message', operation: 'sendMessage', chatId, text: expr("⚠️ {{ String($json.body.text || '')" + HTML + " }}"), additionalFields: { appendAttribution: false, parse_mode: 'HTML' } }, credentials: tgCred }
 });
+
+// ---- receipts: one message per test that changes as it goes
+const receiptText = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Receipt Text', onError: 'continueRegularOutput', parameters: { mode: 'runOnceForAllItems', language: 'javaScript',
+  jsCode: "// What the receipt of a tool test says now. Tool names arrive escaped for Telegram buttons, so that is undone.\nconst b = $('Receive Sandbox Message').first().json.body || {};\nconst plain = (s) => String(s ?? '').replace(/\\\\([_*`\\[])/g, '$1');\nconst job = (i, more) => ({ json: { job_id: 'test:' + i.id, kind: 'test', title: plain(i.tool), ...more } });\nif ($('Write Login Answer').isExecuted) {\n  return [job(b, $('Ask Login').first().json.data?.approved\n    ? { state: 'running', due_minutes: 45, text: 'You logged in, so it goes on. Should be done by {due}.' }\n    : { state: 'running', due_minutes: 15, text: 'Stopping, because there was no login.' })];\n}\nif (b.kind === 'waiting') return (b.items || []).filter((i) => i.id).map((i) => job(i, i.verdict === 'test'\n  ? { state: 'tap', only_update: true, text: 'Checked. Waiting for you to tap Run all.' }\n  : { state: 'stopped', only_update: true, text: 'Not ready to run: ' + (plain(i.reason) || 'it needs something first') }));\nif (!b.id) return [];\nif (b.kind === 'started') return [job(b, { state: 'running', due_minutes: Number(b.minutes) || 50, text: 'Running since ' + (b.since || '{now}') + '. Should be done by {due}.' })];\nif (b.kind === 'login') return [job(b, { state: 'tap', text: 'Waiting for you to log in on your PC.' })];\nif (b.kind === 'result') return [job(b, { state: 'done', text: 'Finished at {now}. The result is in the message below.' })];\nif (b.kind === 'error') return [job(b, b.will_retry\n  ? { state: 'waiting', due_minutes: 40, text: 'Stopped at {now}. Your PC tries again by {due}.' }\n  : { state: 'failed', text: 'Stopped at {now}. The reason is in the message below.' })];\nreturn [];" } } });
+const runAllReceipt = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Run All Receipt', onError: 'continueRegularOutput', parameters: { mode: 'runOnceForAllItems', language: 'javaScript',
+  jsCode: "// The receipt after Run all or Not now. Tools run one after another, about 50 minutes each at most.\n// Not now (or no answer to an old message) only counts while the test still waits for a tap.\nconst plain = (s) => String(s ?? '').replace(/\\\\([_*`\\[])/g, '$1');\nconst yes = $('Ask Run All').first().json.data?.approved === true;\nreturn ($('Receive Sandbox Message').first().json.body.items || []).filter((i) => i.verdict === 'test').map((i, n) => ({ json: {\n  job_id: 'test:' + i.id, kind: 'test', title: plain(i.tool),\n  ...(yes ? { state: 'waiting', new_message: true, due_minutes: 31 + n * 50,\n    text: n ? 'Got it. It runs after the one before it, by {due} at the latest.' : 'Got it. Your PC starts it by {due}.',\n    text_pc_off: 'Got it, but I have not heard from your PC since {seen}. It starts when your PC is on.' }\n  : { state: 'stopped', only_update: true, only_from: 'tap', text: 'Not now. It stays on the list.' }),\n} }));" } } });
+// Calls the workflow JetBrain – Job Receipts, which lives only in n8n: put its id here.
+const updateReceipt = node({ type: 'n8n-nodes-base.executeWorkflow', version: 1.2, config: { name: 'Update Receipt', onError: 'continueRegularOutput', parameters: { source: 'database',
+  workflowId: { __rl: true, mode: 'id', value: '1cE82M6yWXUdcw1p' }, mode: 'once', options: { waitForSubWorkflow: false } } } });
+
 const anyFailure = trigger({ type: 'n8n-nodes-base.errorTrigger', version: 1, config: { name: 'Any Failure', parameters: {} } });
 const alertFailed = node({
   type: 'n8n-nodes-base.telegram', version: 1.2,
@@ -145,13 +155,13 @@ const alertFailed = node({
 
 export default workflow('video-digest-sandbox', 'video-digest – Sandbox Tests')
   .add(receive)
-  .to(route
-    .onCase(0, askRunAll.to(runAll.onTrue(toApprove.to(getQueued.to(markApproved.to(saveApproved))))))
-    .onCase(1, askLogin.to(clearControl.to(writeAnswer)))
+  .to([receiptText.to(updateReceipt), route
+    .onCase(0, askRunAll.to(runAll.onTrue(toApprove.to(getQueued.to(markApproved.to(saveApproved.to(runAllReceipt.to(updateReceipt)))))).onFalse(runAllReceipt)))
+    .onCase(1, askLogin.to(clearControl.to(writeAnswer.to(receiptText))))
     .onCase(2, getForDone.to(doneContent.to(createDone.to(deleteQueued.to(deleteControl.to(sendResult.to(testAgain.onTrue(getDone.to(requeueContent.to(requeue))))))))))
-    .onCase(3, notifyError))
+    .onCase(3, notifyError)])
   .add(anyFailure)
   .to(alertFailed)
-  .group('Run all', [askRunAll, runAll, toApprove, getQueued, markApproved, saveApproved], { description: 'Lists waiting tests in Telegram; Run all marks the testable ones approved in the queue' })
+  .group('Run all', [askRunAll, runAll, toApprove, getQueued, markApproved, saveApproved, runAllReceipt], { description: 'Lists waiting tests in Telegram; Run all marks the testable ones approved in the queue' })
   .group('Login pause', [askLogin, clearControl, writeAnswer], { description: 'Asks the user to log in in the VM window; writes Continue or Stop for the PC to read' })
   .group('Result', [getForDone, doneContent, createDone, deleteQueued, deleteControl, sendResult, testAgain, getDone, requeueContent, requeue], { description: 'Moves the item to done, shows the result, and re-queues it on Test again' });

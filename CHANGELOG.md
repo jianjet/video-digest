@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- The n8n sources match what is live: receipts for shared videos and tool tests, the sign of life from the PC, and "From your tool test" on notes that come from a test.
 - Note updates that come from a sandbox test carry `origin: test`, so Telegram need not call them "From a video".
 - `inbox.py check` sends n8n a sign of life every 5 minutes, also during a long run, so that silence means the PC is off.
 - Receipts: `sandbox.py` tells n8n when a test starts and how long it can take, and `inbox.py` reports links that keep waiting, with the reason and when they are tried again.

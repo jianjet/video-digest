@@ -34,7 +34,7 @@ const normalize = node({ type: 'n8n-nodes-base.set', version: 3.5, config: { nam
 
 const askApproval = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Ask for Approval', parameters: {
   resource: 'message', operation: 'sendAndWait', chatId,
-  message: expr("🎬 *From a video*, {{ $json.action === 'create' ? 'new note' : 'adds to a note you have' }}:\n{{ String($json.title || '')" + MD
+  message: expr("{{ /^\\d{4}-\\d\\d-\\d\\d-tested-/.test($json.id || '') ? '🧪 *From your tool test*' : '🎬 *From a video*' }}, {{ $json.action === 'create' ? 'new note' : 'adds to a note you have' }}:\n{{ String($json.title || '')" + MD
     + " }}\n\n{{ String($json.summary || '')" + MD + " }}\n\nSource:\n{{ ($json.sources || []).map(s => String(s)" + MD + ").slice(0, 8).join('\\n') }}"
     + "\n\n✅ Approve: I save it in {{ String($json.path || '')" + MD
     + " }}{{ ($json.try_now || []).length ? '\\n🧪 Then I ask if your PC should safely test ' + $json.try_now.slice(0, 3).map(t => String(t.tool || '')" + MD
@@ -139,6 +139,12 @@ const queueTest = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { 
   fileContent: expr("{{ JSON.stringify({ id: $('Loop Tools').item.json.qid, tool: $('Loop Tools').item.json.tool, link: $('Loop Tools').item.json.link, source: $('Loop Tools').item.json.source, claim: $('Loop Tools').item.json.claim, install_hints: $('Loop Tools').item.json.install_hints, queued_at: $now.toISO(), state: 'waiting', approved_at: null }, null, 1) }}"),
   commitMessage: expr("video-digest: queue sandbox test {{ $('Loop Tools').item.json.tool }}") }, credentials: ghCred } });
 
+const receiptText = node({ type: 'n8n-nodes-base.set', version: 3.4, config: { name: 'Receipt Text', onError: 'continueRegularOutput', parameters: { mode: 'raw',
+  jsonOutput: expr("{{ JSON.stringify({ job_id: 'test:' + $('Loop Tools').item.json.qid, kind: 'test', title: $('Loop Tools').item.json.tool, state: 'waiting', new_message: true, due_minutes: 40, text: 'On the list. Your PC checks the tool first, then asks you to tap Run all, by {due}.', text_pc_off: 'On the list, but I have not heard from your PC since {seen}. It is checked when your PC is on.' }) }}"), options: {} } } });
+// Calls the workflow JetBrain – Job Receipts, which lives only in n8n: put its id here.
+const updateReceipt = node({ type: 'n8n-nodes-base.executeWorkflow', version: 1.2, config: { name: 'Update Receipt', onError: 'continueRegularOutput', parameters: { source: 'database',
+  workflowId: { __rl: true, mode: 'id', value: '1cE82M6yWXUdcw1p' }, mode: 'once', options: { waitForSubWorkflow: false } } } });
+
 const logReject = node({ type: 'n8n-nodes-base.github', version: 1.1, config: { name: 'Log Reject', onError: 'continueRegularOutput', parameters: { resource: 'file', operation: 'create', authentication: 'accessToken',
   owner: { __rl: true, mode: 'name', value: 'YOUR_GITHUB_USER' }, repository: { __rl: true, mode: 'name', value: 'YOUR_BRAIN_REPO' },
   filePath: expr('video-digest/choices/{{ ' + P + '.id }}-{{ $now.toMillis() }}.json'), binaryData: false,
@@ -162,12 +168,12 @@ export default workflow('video-digest-approve-brain-note', 'video-digest – App
   .to(approved
     .onTrue(getCurrentFile.to(checkFreshness.to(routeWrite
       .onCase(0, notifyStale)
-      .onCase(1, keepConversation.to(updateNote.to(logApprove.to(notifySaved.to(hasTools.onTrue(tools.to(loopTools.onEachBatch(askSandbox.to(wantsTest.onTrue(queueTest.to(nextBatch(loopTools))).onFalse(nextBatch(loopTools)))))))))))
+      .onCase(1, keepConversation.to(updateNote.to(logApprove.to(notifySaved.to(hasTools.onTrue(tools.to(loopTools.onEachBatch(askSandbox.to(wantsTest.onTrue(queueTest.to([nextBatch(loopTools), receiptText.to(updateReceipt)])).onFalse(nextBatch(loopTools)))))))))))
       .onCase(2, createNote.to(logApprove)))))
     .onFalse(rejected.onTrue(logReject.to(notifyNotSaved)).onFalse(notifyExpired)))
   .add(anyFailure)
   .to(alertFailed)
   .group('Ask for approval', [normalize, askApproval, approved], { description: 'Shows the proposed note in Telegram and waits up to 7 days for Approve or Reject' })
   .group('Save to brain', [getCurrentFile, checkFreshness, routeWrite, notifyStale, keepConversation, updateNote, createNote, logApprove, notifySaved], { description: 'Refuses a proposal only when the video part changed, else writes the note, keeps its conversation part and records the Approve' })
-  .group('Offer sandbox tests', [hasTools, tools, loopTools, askSandbox, wantsTest, queueTest], { description: 'For each try-now tool in the note, asks Test in sandbox? and queues it in the Brain repo' })
+  .group('Offer sandbox tests', [hasTools, tools, loopTools, askSandbox, wantsTest, queueTest, receiptText, updateReceipt], { description: 'For each try-now tool in the note, asks Test in sandbox? and queues it in the Brain repo' })
   .group('Record reject', [rejected, logReject, notifyNotSaved, notifyExpired], { description: 'Records a Reject so similar topics rank lower next run; no answer is not counted as a Reject' });

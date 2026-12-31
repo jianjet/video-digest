@@ -4,6 +4,8 @@
 //   {"kind": "add", "url": "<link, or text with links in it>"}   from the iPhone Share button ("add" may be left out)
 //   {"kind": "next"}                                             from the PC -> {"links": [...]}
 //   {"kind": "done", "results": [{"url", "status", "note"}], "text": "...", "quiet": true}   from the PC
+//   {"kind": "alive"}                                            from the PC, every few minutes
+// The receipts also need a data table named jetbrain_jobs and the workflow JetBrain – Job Receipts, which live only in n8n.
 import { workflow, node, trigger, placeholder, newCredential, ifElse, switchCase, expr } from '@n8n/workflow-sdk';
 
 const chatId = placeholder('Your Telegram chat id');
@@ -28,7 +30,7 @@ const receive = trigger({ type: 'n8n-nodes-base.webhook', version: 2.2, config: 
 const route = switchCase({ version: 3.2, config: { name: 'Which Message?', parameters: { mode: 'rules', rules: { values: [
   { outputKey: 'add', renameOutput: true, conditions: { options: LOOSE, conditions: [{ leftValue: KIND, operator: EQUALS, rightValue: 'add' }], combinator: 'and' } },
   { outputKey: 'next', renameOutput: true, conditions: { options: LOOSE, conditions: [{ leftValue: KIND, operator: EQUALS, rightValue: 'next' }], combinator: 'and' } },
-  { outputKey: 'done', renameOutput: true, conditions: { options: LOOSE, conditions: [{ leftValue: KIND, operator: EQUALS, rightValue: 'done' }], combinator: 'and' } }
+  { outputKey: 'done', renameOutput: true, conditions: { options: LOOSE, conditions: [{ leftValue: expr("{{ (" + BODY + "?.kind || 'add').replace(/^alive$/, 'done') }}"), operator: EQUALS, rightValue: 'done' }], combinator: 'and' } }
 ] } } } });
 
 const findLinks = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Find Links', parameters: { mode: 'runOnceForAllItems', language: 'javaScript',
@@ -80,6 +82,21 @@ const tellResult = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config:
   text: expr("{{ String(" + BODY + ".text).slice(0, 3500)" + HTML + " }}"),
   additionalFields: { appendAttribution: false, parse_mode: 'HTML', disable_web_page_preview: true, disable_notification: expr("{{ " + BODY + ".quiet === true }}") } }, credentials: tgCred } });
 
+const rememberPc = node({ type: 'n8n-nodes-base.dataTable', version: 1.1, config: { name: 'Remember PC Is On', executeOnce: true, onError: 'continueRegularOutput', parameters: { resource: 'row', operation: 'upsert',
+  dataTableId: { __rl: true, mode: 'name', value: 'jetbrain_jobs' }, matchType: 'allConditions', filters: { conditions: [{ keyName: 'job_id', condition: 'eq', keyValue: '_pc' }] },
+  columns: { mappingMode: 'defineBelow', value: { job_id: '_pc', kind: 'seen', line: expr('{{ $now.toUTC().toISO() }}') }, matchingColumns: [], schema: [
+    { id: 'job_id', displayName: 'job_id', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+    { id: 'kind', displayName: 'kind', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true },
+    { id: 'line', displayName: 'line', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true }
+  ] }, options: {} } } });
+
+const receiptText = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Receipt Text', onError: 'continueRegularOutput', parameters: { mode: 'runOnceForAllItems', language: 'javaScript',
+  jsCode: "// What the receipt of each shared video says now.\nconst b = $('Receive Link').first().json.body || {};\nconst kind = b.kind || 'add';\nconst name = (url) => {\n  const post = url.match(/instagram\\.com\\/(reel|p)\\/([\\w-]+)/);\n  if (post) return (post[1] === 'p' ? 'Post ' : 'Reel ') + post[2];\n  if (/youtu\\.?be/.test(url)) return 'YouTube video';\n  return 'Video from ' + (url.match(/^https?:\\/\\/(?:www\\.)?([^\\/?#]+)/) || ['', 'a link'])[1];\n};\nconst job = (url, more) => ({ json: { job_id: 'link:' + url, kind: 'video', title: name(url), link: url, ...more } });\nif (kind === 'add') return $('Find Links').all().map((i) => i.json.url).filter(Boolean).map((url) => job(url, {\n  state: 'waiting', new_message: true, due_minutes: 6, text: 'Got it. Your PC starts reading it by {due}.',\n  text_pc_off: 'Got it, but I have not heard from your PC since {seen}. It is read when your PC is on.' }));\nif (kind === 'next') return $('Get Waiting').all().map((i) => i.json.url).filter(Boolean).map((url) => job(url, {\n  state: 'running', due_minutes: 30, text: 'Your PC is reading it since {now}. Usually a few minutes.' }));\nif (kind !== 'done') return [];\nconst states = {\n  done: (r) => ({ state: 'done', text: 'Finished at {now}' + (r.note ? ': ' + r.note : '.') }),\n  failed: (r) => ({ state: 'failed', text: 'Could not read it' + (r.note ? ': ' + r.note : '.') }),\n  waiting: (r) => ({ state: 'waiting', due_minutes: Number(r.retry_minutes) || 120, text: 'Not read yet' + (r.note ? ': ' + r.note : '.') + '\\nYour PC tries again by {due}.' }),\n};\nreturn (b.results || []).filter((r) => r.url && states[r.status]).map((r) => job(String(r.url), states[r.status]({ ...r, note: String(r.note || '').slice(0, 300) })));" } } });
+
+// Calls the workflow JetBrain – Job Receipts, which lives only in n8n: put its id here.
+const updateReceipt = node({ type: 'n8n-nodes-base.executeWorkflow', version: 1.2, config: { name: 'Update Receipt', onError: 'continueRegularOutput', parameters: { source: 'database',
+  workflowId: { __rl: true, mode: 'id', value: '1cE82M6yWXUdcw1p' }, mode: 'once', options: { waitForSubWorkflow: false } } } });
+
 const anyFailure = trigger({ type: 'n8n-nodes-base.errorTrigger', version: 1, config: { name: 'Any Failure', parameters: {} } });
 const alertFailed = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Alert: Failed', parameters: { resource: 'message', operation: 'sendMessage', chatId,
   text: expr("⚠️ The video link list ran into a problem (at \"{{ $json.execution?.lastNodeExecuted ?? 'start' }}\"). If you just shared a video, share it again.\n\n{{ String($json.execution?.error?.message ?? $json.trigger?.error?.message ?? 'Unknown error').slice(0, 500)" + HTML + " }}"),
@@ -88,11 +105,10 @@ const alertFailed = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config
 export default workflow('video-digest-link-inbox', 'video-digest – Link Inbox')
   .add(receive)
   .to(route
-    .onCase(0, findLinks.to(anyLink.onTrue(saveLink.to(answerAdded)).onFalse(answerNoLink)))
-    .onCase(1, getWaiting.to(answerNext))
-    .onCase(2, answerDone.to([listResults.to(markLinks), hasMessage.onTrue(tellResult)])))
+    .onCase(0, findLinks.to(anyLink.onTrue(saveLink.to(answerAdded.to(receiptText.to(updateReceipt)))).onFalse(answerNoLink)))
+    .onCase(1, getWaiting.to(answerNext.to([rememberPc, receiptText])))
+    .onCase(2, answerDone.to([listResults.to(markLinks), hasMessage.onTrue(tellResult), rememberPc, receiptText])))
   .add(anyFailure)
   .to(alertFailed)
   .group('Add a link', [findLinks, anyLink, saveLink, answerAdded, answerNoLink], { description: 'From the iPhone Share button: finds the links and puts them on the waiting list' })
-  .group('Give the PC its links', [getWaiting, answerNext], { description: 'The PC asks every few minutes what is waiting' })
-  .group('Record what the PC did', [answerDone, listResults, markLinks, hasMessage, tellResult], { description: 'Marks links done or failed and passes the message from the PC to Telegram' });
+  .group('Give the PC its links', [getWaiting, answerNext], { description: 'The PC asks every few minutes what is waiting' });
