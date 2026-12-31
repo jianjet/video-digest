@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Sandbox: the pre-check also advises on Run all (`advice` yes / careful / no, with a plain reason) for the "Tools waiting to be tried" message, and lists at most 3 red flags in plain words. The message ends with a verdict. A tool that gets a key is never a plain yes; no valid advice, a missing key or a tool that cannot be tested sends none.
 - The approval message says when a sandbox test of the note's tools can follow (repo copy synced with the live workflow).
 - Sandbox: a tool whose key is not in `keys.env` yet is shown as "needs something first" with the key's name, not as ready. It stays queued, and is offered again by itself once the key is there. A test uses the tool's own spend limit, at most 1 USD.
 - An expired Claude login on the PC is named as such: the inbox asks once in Telegram for `claude auth login`, keeps the videos and tries again every hour; a sandbox pre-check waits instead of filing the tool as "needs". Errors from headless Claude carry what it printed on stdout too.

@@ -465,6 +465,26 @@ class Run(unittest.TestCase):
         got = sandbox.precheck(sq.QueueItem(id="a", tool="ripgrep"), self.cfg, claude=lambda *a, **k: reply)
         self.assertEqual((got["verdict"], got["plan"]), ("test", ["apt install ripgrep"]))
 
+    def test_precheck_carries_the_advice_and_never_guesses_a_yes(self):
+        def ask(**answer):
+            reply = json.dumps({"verdict": "test", "reason": "x", "red_flags": list("abcde"), **answer})
+            got = sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=lambda *a, **k: reply)
+            self.assertEqual(got["red_flags"], ["a", "b", "c"])
+            return got["advice"], got["advice_why"]
+        self.assertEqual(ask(advice="yes", advice_why="The real tool.\nNo key."), ("yes", "The real tool. No key."))
+        self.assertEqual(ask(advice="careful", advice_why="Set a limit.", keys=["K"]), ("careful", "Set a limit."))
+        none = ("", "")
+        for bad in ({}, {"advice": "sure", "advice_why": "x"}, {"advice": "yes"}, {"advice": ["yes"], "advice_why": "x"},
+                    {"advice": "no", "advice_why": " "},
+                    {"advice": "yes", "advice_why": "x", "verdict": "needs"}):
+            self.assertEqual(ask(**bad), none, bad)
+        for key in ({"keys": ["K"]}, {"claude_tool": True}):  # a key costs money: careful at best, always with the reminder
+            self.assertEqual(ask(advice="yes", advice_why="Fine.", **key), ("careful", sandbox.KEY_ADVICE))
+            self.assertEqual(ask(advice="careful", advice_why="New project.", **key),
+                             ("careful", sandbox.KEY_ADVICE + " New project."))
+            self.assertEqual(ask(advice="no", advice_why="Fake.", **key), ("no", "Fake."))
+        self.assertLessEqual(len(ask(advice="no", advice_why="word " * 100)[1]), 220)
+
     def test_precheck_without_json_needs_a_look(self):
         got = sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=lambda *a, **k: "no idea")
         self.assertEqual(got["verdict"], "needs")
@@ -858,6 +878,24 @@ class ReviewFixesQueue(Queue):
         self.check_with(keys=["HIGGSFIELD_API_KEY"], red_flags=["installer pipes a script into sudo"])
         item = self.notices[0][1]["items"][0]
         self.assertEqual((item["keys"], item["red_flags"]), (["HIGGSFIELD_API_KEY"], ["installer pipes a script into sudo"]))
+
+    def test_the_waiting_notice_carries_the_advice_only_when_the_tool_can_run(self):
+        extra = {}
+
+        def check(minutes):
+            sandbox.cmd_check(self.cfg, now=NOW + timedelta(minutes=minutes), start_run=self.runs.append,
+                              precheck=lambda item, cfg: {"verdict": "test", "reason": "r", "keys": ["TOOL_KEY"], **extra},
+                              notify=lambda kind, payload, cfg: self.notices.append(payload["items"]))
+        self.queue("old")  # a pre-check saved before there was advice
+        check(0)
+        extra = {"advice": "careful", "advice_why": "Use a key with a low limit."}
+        self.queue("new")
+        check(30)
+        self.assertTrue(all(i["advice"] == i["advice_why"] == "" for i in self.notices[-1]))  # the key is missing
+        (self.sandbox_dir / "keys.env").write_text("TOOL_KEY=x1\n", encoding="utf-8")
+        check(60)
+        self.assertEqual({i["id"]: (i["advice"], i["advice_why"]) for i in self.notices[-1]},
+                         {"old": ("", ""), "new": ("careful", "Use a key with a low limit.")})
 
     def test_i8_test_again_brings_the_notice_and_a_new_precheck_back(self):
         self.queue("q1")

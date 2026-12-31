@@ -203,6 +203,24 @@ def extract_json(text):
     return found
 
 
+ADVICE = ("yes", "careful", "no")
+ADVICE_LIMIT = 220
+MAX_FLAGS = 3
+KEY_ADVICE = "It gets a key that can cost money: use one made only for the sandbox, with a low spend limit."
+
+
+def advice(pre):
+    """(advice, why) on tapping Run all, or ("", ""): an old or half answer never turns into a guessed yes."""
+    word, why = pre.get("advice"), pre.get("advice_why")
+    if pre.get("verdict") != "test" or word not in ADVICE or not isinstance(why, str) or not why.strip():
+        return "", ""
+    why = " ".join(why.split())
+    if word != "no" and (pre.get("keys") or pre.get("claude_tool")):  # never a plain yes, never without the reminder
+        why = why if word == "careful" and "limit" in why.lower() else KEY_ADVICE + ("" if word == "yes" else f" {why}")
+        word = "careful"
+    return word, short_text(why, ADVICE_LIMIT)
+
+
 def precheck(item, cfg, claude=run_claude):
     """Claude reads the tool's official page and says test / skip / needs, with a short test plan. It runs in an empty
     folder with no file or shell tools, because the pages it reads are untrusted."""
@@ -218,10 +236,11 @@ def precheck(item, cfg, claude=run_claude):
         return {"verdict": "needs", "reason": f"pre-check failed: {exc}"}
     if not got or got.get("verdict") not in ("test", "skip", "needs"):
         return {"verdict": "needs", "reason": "pre-check failed: no verdict in Claude's answer"}
-    return {"verdict": got["verdict"], "reason": str(got.get("reason", "")),
+    word, why = advice(got)
+    return {"verdict": got["verdict"], "reason": str(got.get("reason", "")), "advice": word, "advice_why": why,
             "needs": [str(x) for x in got.get("needs", [])],
             "keys": [k for k in (str(x) for x in got.get("keys", [])) if KEY_NAME.match(k)],
-            "claude_tool": bool(got.get("claude_tool")), "red_flags": [str(x) for x in got.get("red_flags", [])],
+            "claude_tool": bool(got.get("claude_tool")), "red_flags": [str(x) for x in got.get("red_flags", [])][:MAX_FLAGS],
             "plan": [str(x) for x in got.get("plan", [])]}
 
 
@@ -803,9 +822,11 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
         shown = []
         for i in pending:
             pre, lacks = states[i.id]["precheck"], missing[i.id]
+            word, why = ("", "") if lacks else advice(pre)
             shown.append({"id": i.id, "tool": i.tool, "verdict": "needs" if lacks else pre.get("verdict"),
                           "reason": key_reason(cfg, lacks) if lacks else pre.get("reason", ""),
-                          "keys": [] if lacks else pre.get("keys", []), "red_flags": pre.get("red_flags", [])})
+                          "keys": [] if lacks else pre.get("keys", []), "red_flags": pre.get("red_flags", []),
+                          "advice": word, "advice_why": why})
         safe_notify(notify, "waiting", {"items": shown}, cfg)
         for i in pending:
             states[i.id]["notified_at"] = now.isoformat()

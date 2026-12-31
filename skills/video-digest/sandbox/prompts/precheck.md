@@ -18,8 +18,21 @@ Answer these:
 
 Verdict: "test" if it can run on Ubuntu and needs nothing beyond API keys; "needs" if it needs an account the user
 must create, payment, or anything else from the user; "skip" if it is not testable here or not the real thing.
-Red flags alone do not mean skip: the VM is thrown away after the test. List them so the user can decide.
+Red flags alone do not mean skip: the VM is thrown away after the test. List at most 3, the most important first, in
+plain words, and only ones that matter for this test.
+
+Advice: should the user tap Run all? Judge the risk of running it in this sandbox, not on a real PC: the VM is reset
+before and after the test, cannot reach the home network or the user's files, and gets only the keys you list. It does
+have internet access, and the tool can read those keys. A scary fact that cannot matter there is no reason for "no".
+- "yes": the real tool, and it gets no key.
+- "careful": OK, with one thing to know or do first. Always "careful" when it gets a key (a Claude tool gets an
+  Anthropic key): say to use a key made only for the sandbox, with a low spend limit.
+- "no": signs of malware, a fake or look-alike package, an unclear source, or a key that opens more than a small spend
+  (an email, cloud, bank or main account).
+`advice_why`: one or two short sentences, at most 220 characters, for someone who is not a security person: the real
+reason, and for "careful" exactly what to do. No issue numbers, no jargon (not "HAR", not "provenance attestation").
 
 End your answer with exactly one JSON object, nothing after it:
 {"verdict": "test|skip|needs", "reason": "one line", "needs": ["..."], "keys": ["ENV_NAME"],
- "claude_tool": false, "red_flags": ["..."], "plan": ["step 1", "step 2"]}
+ "claude_tool": false, "red_flags": ["..."], "plan": ["step 1", "step 2"],
+ "advice": "yes|careful|no", "advice_why": "..."}
