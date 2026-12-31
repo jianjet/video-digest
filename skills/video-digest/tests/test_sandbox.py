@@ -76,6 +76,17 @@ class Queue(unittest.TestCase):
         self.assertEqual(len(self.notices), 2)
         self.assertEqual({i["id"] for i in self.notices[1][1]["items"]}, {"q1", "q2"})
 
+    def test_an_expired_login_leaves_the_tool_waiting_without_a_message(self):
+        self.queue("q1")
+
+        def no_login(item, cfg):
+            return sandbox.precheck(item, cfg, claude=unittest.mock.Mock(side_effect=sandbox.ClaudeLogin("over")))
+        self.assertEqual(sandbox.cmd_check(self.cfg, now=NOW, precheck=no_login,
+                                           notify=lambda *a: self.notices.append(a), start_run=self.runs.append), 0)
+        self.assertEqual((self.notices, self.runs), ([], []))
+        self.check()
+        self.assertEqual((self.prechecked, [k for k, _ in self.notices]), (["q1"], ["waiting"]))
+
     def test_logon_announces_again(self):
         self.queue("q1")
         self.check()
@@ -972,6 +983,20 @@ class ClaudeBin(unittest.TestCase):
 
     def test_other_systems_use_what_is_on_the_path(self):
         self.assertEqual(sandbox.claude_bin({}, which=lambda _: "/usr/bin/claude", windows=False), "/usr/bin/claude")
+
+    def test_a_failed_claude_shows_the_real_error_and_only_a_login_error_is_one(self):
+        warning = "Warning: this sign-in may have ended. If requests are refused, run claude auth login"
+        cases = {"Failed to authenticate: this login reached its time limit and cannot be renewed.": True,
+                 "Not logged in \u00b7 Please run /login": True, "OAuth token has expired": True,
+                 "You've hit your usage limit \u00b7 resets 5pm": False, "API Error: 529 overloaded": False}
+        for said, login in cases.items():
+            done = subprocess.CompletedProcess([], 1, said, warning)
+            with unittest.mock.patch.object(sandbox, "claude_bin", lambda cfg: "claude"), \
+                    unittest.mock.patch.object(sandbox.subprocess, "run", lambda cmd, done=done, **kw: done), \
+                    self.assertRaises(RuntimeError) as got:
+                sandbox.run_claude("hi", {}, "Read")
+            self.assertEqual(isinstance(got.exception, sandbox.ClaudeLogin), login, said)
+            self.assertIn(said, str(got.exception))
 
     def test_run_claude_starts_the_resolved_exe(self):
         seen = {}

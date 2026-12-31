@@ -70,7 +70,7 @@ digests/<date>.md               what a run proposed, skipped and failed
 ## Links shared from the phone
 The iPhone Share button sends a link to n8n ("video-digest – Link Inbox"). Every 5 minutes, while the user is logged on, Task Scheduler runs `scripts/inbox.py check`: it takes the waiting links, reads them with `video_digest.py run`, starts headless Claude (`INBOX_MODEL`) with `inbox/prompt.md` for steps 0 and 2–5, sends the proposals itself and tells the user the result in Telegram. Log: `~/video-digest/inbox/inbox.log`.
 - With the PC off, links wait on the list. A link shared twice is judged again, without a new download.
-- A login wall or rate limit rests Instagram for 24 hours; a failed Claude run rests 2 hours, 3 tries. The links keep their place.
+- A login wall or rate limit rests Instagram for 24 hours; a failed Claude run rests 2 hours, 3 tries; an expired Claude login rests 1 hour, counts no try and is told once. The links keep their place.
 - That Claude reads strangers' text with nobody watching: it cannot open web pages, send proposals, read `.env` or write outside cards, digests and proposals. Keep it that way.
 
 ## Sandbox test (a tool from a reel, in a throwaway VM)

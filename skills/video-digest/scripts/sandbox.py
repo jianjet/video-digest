@@ -70,6 +70,14 @@ class SetupError(Exception):
     """The test could not run (the VM, the proxy, Claude): not a verdict on the tool."""
 
 
+class ClaudeLogin(RuntimeError):
+    """Claude Code on this PC must be logged in again; nothing else is wrong."""
+
+
+# What Claude Code says when its login is missing or over. Never bare "claude auth login": its start-up warnings carry it.
+LOGIN_WORDS = re.compile(r"failed to authenticate|login reached its time limit|not logged in|please run /login"
+                         r"|oauth token (?:has )?(?:expired|been revoked)|authentication_(?:error|failed)", re.I)
+
 LOG_FILE = None        # set by main for check and run: Task Scheduler starts them with pythonw, which has no console
 LOG_MAX = 1024 * 1024  # then sandbox.log becomes sandbox.log.old
 
@@ -170,8 +178,16 @@ def run_claude(prompt, cfg, allowed, cwd=None, deny="", model=None, minutes=None
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd,
                           creationflags=NO_WINDOW, timeout=int(float(minutes or cfg.get("SANDBOX_MAX_MINUTES") or 30)) * 60 + 300)
     if done.returncode:
-        raise RuntimeError(f"claude exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+        raise claude_error(done)
     return done.stdout
+
+
+def claude_error(done):
+    """The exception for a failed Claude run. The real error is often on stdout, with only warnings on stderr."""
+    out, err = (done.stdout or "").strip(), (done.stderr or "").strip()
+    said = "\n".join(ln for ln in f"{out}\n{err}".splitlines() if not ln.lstrip().lower().startswith("warning"))
+    text = "\n".join(part[-500:] for part in (out, err) if part)
+    return (ClaudeLogin if LOGIN_WORDS.search(said) else RuntimeError)(f"claude exited {done.returncode}: {text}")
 
 
 def extract_json(text):
@@ -196,6 +212,8 @@ def precheck(item, cfg, claude=run_claude):
     try:
         with tempfile.TemporaryDirectory(prefix="vd-precheck-") as empty:
             got = extract_json(claude(prompt, cfg, "WebSearch,WebFetch", cwd=empty, deny=PRECHECK_DENY))
+    except ClaudeLogin:
+        raise  # says nothing about the tool
     except Exception as exc:
         return {"verdict": "needs", "reason": f"pre-check failed: {exc}"}
     if not got or got.get("verdict") not in ("test", "skip", "needs"):
@@ -753,10 +771,15 @@ def cmd_check(cfg, logon=False, now=None, precheck=precheck, notify=notify, star
         if logon:
             state["notified_at"] = None
         if state.get("precheck") is None:
-            state["precheck"] = precheck(item, cfg)
+            try:
+                state["precheck"] = precheck(item, cfg)
+            except ClaudeLogin as exc:
+                log(f"{item.tool}: pre-check waits, Claude needs a login: {exc}")
+                continue  # no state written, no message: the next check tries again
         states[item.id] = state
         sq.write_state(state_dir, item.id, state)
 
+    items = [i for i in items if i.id in states]
     pending = [i for i in items if i.state == "waiting" or (i.state == "approved" and not sq.run_ready(i, now))]
     if any(sq.needs_notice(i, states[i.id], now) for i in pending):
         safe_notify(notify, "waiting", {"items": [

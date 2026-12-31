@@ -34,6 +34,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 READ_LIMIT = 3 * 3600                   # seconds for video_digest.py on one batch
 INSTAGRAM_REST = timedelta(hours=24)    # after a login wall or rate limit: never the same day
 CLAUDE_REST = timedelta(hours=2)        # after a failed Claude run (often the usage limit)
+LOGIN_REST = timedelta(hours=1)         # after "log in again": only the user can fix it
 CLAUDE_TRIES = 3
 EXIT_LOGIN, EXIT_RATE = 3, 4
 
@@ -258,19 +259,27 @@ def cmd_check(cfg, now=None, call=call, run_digest=run_digest, judge=judge, send
             sb.log(f"Claude did not finish: {exc}")
             for f in written_since(before):
                 f.unlink()  # half a run's proposals: the next try writes them again
-            tries = state.setdefault("claude_tries", {})
-            for u in urls:
-                tries[u] = tries.get(u, 0) + 1
-            given_up = [u for u in urls if tries[u] >= CLAUDE_TRIES]
-            results += [{"url": u, "status": "failed", "note": "Claude did not finish"} for u in given_up]
-            for u in given_up:
-                tries.pop(u)
-            state["claude_rests_until"] = (now + CLAUDE_REST).isoformat()
-            what = count(len(ready), "video", "videos")
-            lines.append(f"⚠️ I read {what}, but Claude couldn't finish. This is often your Claude usage limit. "
-                         + ("I stopped trying. Share the video again later." if len(given_up) == len(urls)
-                            else "I try again in about 2 hours."))
+            if isinstance(exc, sb.ClaudeLogin):  # not the videos' fault: no try is counted, and it is said once
+                state["claude_rests_until"] = (now + LOGIN_REST).isoformat()
+                if not state.get("login_told"):
+                    lines.append("⚠️ Claude on your PC needs you to log in again. On the PC, open a cmd window and run: "
+                                 "claude auth login. Your videos are kept and I try again within an hour.")
+                state["login_told"] = True
+            else:
+                tries = state.setdefault("claude_tries", {})
+                for u in urls:
+                    tries[u] = tries.get(u, 0) + 1
+                given_up = [u for u in urls if tries[u] >= CLAUDE_TRIES]
+                results += [{"url": u, "status": "failed", "note": "Claude did not finish"} for u in given_up]
+                for u in given_up:
+                    tries.pop(u)
+                state["claude_rests_until"] = (now + CLAUDE_REST).isoformat()
+                what = count(len(ready), "video", "videos")
+                lines.append(f"⚠️ I read {what}, but Claude couldn't finish. This is often your Claude usage limit. "
+                             + ("I stopped trying. Share the video again later." if len(given_up) == len(urls)
+                                else "I try again in about 2 hours."))
         else:
+            state.pop("login_told", None)
             for u in urls:
                 state.get("claude_tries", {}).pop(u, None)
             files = in_order(written_since(before), got.get("proposals"))

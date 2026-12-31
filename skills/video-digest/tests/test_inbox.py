@@ -29,7 +29,7 @@ class Check(unittest.TestCase):
         self.addCleanup(env.stop)
         self.cfg = dict(vd_config.DEFAULTS)
         self.waiting, self.reports, self.reads, self.judged = [], [], [], []
-        self.exit, self.output, self.ideas, self.claude_fails, self.n8n_down = {}, "", ["a.json"], False, False
+        self.exit, self.output, self.ideas, self.claude_fails, self.n8n_down = {}, "", ["a.json"], None, False
 
     def call(self, payload, cfg):
         if payload["kind"] == "next":
@@ -59,7 +59,7 @@ class Check(unittest.TestCase):
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("{}", encoding="utf-8")
         if self.claude_fails:
-            raise RuntimeError("usage limit")
+            raise self.claude_fails
         return {"proposals": self.ideas, "why": "You already have this."}
 
     def send(self, files, cfg):
@@ -118,7 +118,7 @@ class Check(unittest.TestCase):
         self.assertEqual(self.waiting, [])
 
     def test_claude_failing_keeps_the_link_then_gives_up(self):
-        self.waiting, self.claude_fails = [REEL], True
+        self.waiting, self.claude_fails = [REEL], RuntimeError("usage limit")
         for n in range(3):
             self.check(now=NOW + timedelta(hours=3 * n))
             self.assertEqual(list((self.root / "proposals").glob("*.json")), [])
@@ -126,6 +126,25 @@ class Check(unittest.TestCase):
         self.assertEqual((len(self.judged), self.waiting), (3, []))
         self.assertIn("try again in about 2 hours", self.reports[0]["text"])
         self.assertIn("I stopped trying", self.reports[2]["text"])
+
+    def test_an_expired_login_is_told_once_and_counts_no_try(self):
+        self.waiting, self.claude_fails = [REEL], inbox.sb.ClaudeLogin("login over")
+        for n in range(4):
+            self.check(now=NOW + timedelta(minutes=61 * n))
+            self.assertEqual(list((self.root / "proposals").glob("*.json")), [])
+        self.check(now=NOW + timedelta(minutes=61 * 3 + 30))  # resting
+        self.assertEqual((len(self.judged), self.waiting), (4, [REEL]))
+        report, = self.reports
+        self.assertIn("claude auth login", report["text"])
+        self.assertNotIn("usage limit", report["text"])
+        self.assertFalse(report["quiet"])
+        self.assertNotIn("claude_tries", inbox.load_state())
+        self.claude_fails = None
+        self.check(now=NOW + timedelta(hours=6))
+        self.assertEqual(self.waiting, [])
+        self.waiting, self.claude_fails = [REEL], inbox.sb.ClaudeLogin("login over")
+        self.check(now=NOW + timedelta(hours=9))
+        self.assertIn("claude auth login", self.reports[-1]["text"])  # it worked in between: told again
 
     def test_a_lost_report_is_sent_first_next_time_and_nothing_is_judged_twice(self):
         self.waiting, self.n8n_down = [REEL], True
