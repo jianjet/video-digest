@@ -6,7 +6,7 @@ One Claude Code skill that watches videos for you and keeps only what's new. Giv
 **Out:**
 - the speech, on-screen text and key frames of every video,
 - a summary card per video,
-- **Brain notes** with only the new knowledge (anything your Obsidian vault already holds is skipped as noise), each item marked *try now / later / just good to know*, sent to Telegram through n8n and committed to the vault's GitHub repo only when you tap Approve,
+- **Brain notes** with only the new knowledge (anything your Obsidian vault already holds is skipped as noise), each item marked *try now / by hand / later / just good to know* (judged against your computer's specs when the vault has a `Computer.md`), sent to Telegram through n8n and committed to the vault's GitHub repo only when you tap Approve,
 - your Approve / Reject taps are recorded, and next time the topics you reject rank lower,
 - **sandbox tests:** tap "Test in sandbox" on a tool, and when your PC is on Claude checks it, installs and tries it in a throwaway VM, records what it touched and whether it did what the reel claimed, and reports back in Telegram.
 

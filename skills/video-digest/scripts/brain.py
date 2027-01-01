@@ -2,8 +2,8 @@
 """brain.py - the bridge between video-digest and the Brain (an Obsidian vault kept in a git repo).
 
     python brain.py index                     pull the vault, then list every topic note, the user's interests
-                                              (Interests.md) and the tally of the Approve / Reject choices, as JSON
-                                              for Claude
+                                              (Interests.md), their computer (Computer.md) and the tally of the
+                                              Approve / Reject choices, as JSON for Claude
     python brain.py propose <file.json> ...   check each proposal and send it to n8n for Telegram approval
     python brain.py propose --dry-run <file>  check and print, send nothing
 
@@ -43,6 +43,8 @@ MAX_TITLE = 120
 ACTIONS = ("create", "update")
 CHOICES_DIR = "video-digest/choices"
 INTERESTS = "Interests.md"  # at the repo root; the one list of what the user cares about, shared with the analyser
+COMPUTER = "Computer.md"  # at the repo root; what the user's PC and the sandbox can run, in the user's own words
+COMPUTER_UNKNOWN = f"unknown: there is no {COMPUTER} in the Brain"
 DECISIONS = ("approve", "reject")
 RECENT = 40
 
@@ -129,6 +131,15 @@ def interests(repo):
         return None
 
 
+def computer(repo):
+    """The user's Computer.md as it stands (they edit it by hand, so nothing is parsed), or a line saying it is unknown."""
+    try:
+        text = (Path(repo) / COMPUTER).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return COMPUTER_UNKNOWN
+    return text if text.strip() else COMPUTER_UNKNOWN
+
+
 def cmd_index(cfg, out=None):
     topics = topics_dir(cfg)
     repo = repo_root(topics)
@@ -139,8 +150,8 @@ def cmd_index(cfg, out=None):
         notes.append({"path": f.relative_to(repo).as_posix(), "title": first_line(text, "# ") or f.stem,
                       "about": describe(text), "bytes": f.stat().st_size, "sha": blob_sha(repo, f)})
     topics_rel = topics.relative_to(repo).as_posix()
-    result = {"topics_dir": topics_rel, "pull_warning": warning, "interests": interests(repo), "notes": notes,
-              "choices": choices(repo, topics_rel)}
+    result = {"topics_dir": topics_rel, "pull_warning": warning, "interests": interests(repo), "computer": computer(repo),
+              "notes": notes, "choices": choices(repo, topics_rel)}
     text = json.dumps(result, ensure_ascii=False, indent=1)
     if out:
         Path(out).write_text(text, encoding="utf-8")

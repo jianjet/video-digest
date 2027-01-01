@@ -5,7 +5,7 @@ Read this first when picking the project up in a new Claude Code session.
 ## Done
 - **One skill:** `skills/video-digest/` (ig-digest and media-digest by justyk99, merged; credits in README).
 - **Links in (3.0):** `video_digest.py run --urls <file or links>` reads Instagram, YouTube, TikTok or any yt-dlp link. Instagram keeps the Firefox login, pacing and stop rules; other sites are read logged out. Creator handles still work (`list` + `transcribe --all`).
-- **Only new knowledge:** SKILL.md judges each item "new or noise" against the Brain; new items get *try now / later / just good to know*. English notes, original term in brackets. Trading = claims, never advice.
+- **Only new knowledge:** SKILL.md judges each item "new or noise" against the Brain; new items get *try now / by hand / later / just good to know*. `by hand` = the PC can run it but the sandbox can't; it never goes in `try_now`. English notes, original term in brackets. Trading = claims, never advice.
 - **Choices:** n8n saves every Approve / Reject as `video-digest/choices/<id>.json` in the Brain repo; `brain.py index` tallies them and rejected topics rank lower.
 - **goals.md** (`~/video-digest/goals.md`): purpose + areas `ai`, `3d-printing`, `business`, `trading-investing`.
 - **Settings in `.env`** at the repo root (template `.env.example`, kept out of git). `ASR_ENGINE=sensevoice|qwen3`; `MAX_FRAMES_LONG` for videos over 10 minutes.
@@ -25,6 +25,7 @@ Two public Instagram reels → transcripts, on-screen text, frames → cards →
 ## Phone inbox, Approve fix, one interest list (2026-12-31)
 - Built from the owner's analyser project, which now also maintains this repo. n8n "video-digest – Link Inbox" (POST `video-digest/links`, same `X-IGD-Secret`) keeps shared links in the data table `video_digest_links`; `scripts/inbox.py check` reads them every 5 minutes. State and log in `~/video-digest/inbox/`.
 - The owner's `Interests.md` (Brain repo) is the one interest list. The Conversations workflows write to it after an Approve.
+- The owner's `Computer.md` (Brain repo, top folder) holds the PC's specs and the sandbox's limits. `brain.py index` hands it over as `computer`; the sandbox pre-check gets only the part under its sandbox heading. Only the owner edits it. goals.md is not a place for it: the automatic runs never opened that file (checked 2027-01-02).
 - Notes in `Topics/` can hold a conversation part between `%% conversations-start %%` and `%% conversations-end %%`. Only the Conversations workflows write there.
 
 ## Sandbox testing: built, not yet set up live (2026-11-29)

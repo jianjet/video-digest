@@ -4,6 +4,7 @@ One line per change, newest first. Pull requests add their line under **Unreleas
 
 ## Unreleased
 
+- Tools are judged against the user's computer: `brain.py index` hands over `Computer.md` from the Brain repo as `computer`. New "worth trying" value `by hand`: the PC can run it, the sandbox can't. The sandbox pre-check knows the sandbox's limits and skips a tool that can't run there.
 - While Instagram rests, `inbox.py` reports its links as waiting at every check, so a receipt does not stay on "reading it" and cause a false late warning.
 - The n8n sources match what is live: receipts for shared videos and tool tests, the sign of life from the PC, and "From your tool test" on notes that come from a test.
 - Note updates that come from a sandbox test carry `origin: test`, so Telegram need not call them "From a video".

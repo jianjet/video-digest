@@ -8,6 +8,8 @@ Answer these:
    and packages)?
 2. Runs on Ubuntu 24.04 (x64, desktop) from the terminal or a browser? Windows-only or Mac-only means it cannot be
    tested.
+   Does it fit the sandbox's limits (at the end)? The sandbox is a virtual machine: it can never use the PC's graphics
+   card for AI, so no CUDA. A tool whose claim needs that, or more memory or disk than the sandbox has, cannot be tested.
 3. What it needs from the user: an account, payment, an API key for a service other than Anthropic. Name each API key
    as an environment variable in CAPITALS (for example HIGGSFIELD_API_KEY).
 4. Is it a Claude tool (a Claude Code skill, plugin or MCP server)? Then it needs Claude Code inside the VM.
@@ -18,6 +20,8 @@ Answer these:
 
 Verdict: "test" if it can run on Ubuntu and needs nothing beyond API keys; "needs" if it needs an account the user
 must create, payment, or anything else from the user; "skip" if it is not testable here or not the real thing.
+When the sandbox's limits are why it cannot be tested: verdict "skip", advice "no", and both `reason` and `advice_why` say
+in plain words what it needs and what the sandbox lacks. Never plan a test that only shows it fails for that.
 Red flags alone do not mean skip: the VM is thrown away after the test. List at most 3, the most important first, in
 plain words, and only ones that matter for this test.
 

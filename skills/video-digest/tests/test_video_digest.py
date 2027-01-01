@@ -206,6 +206,17 @@ class Brain(unittest.TestCase):
                 brain.cmd_index(self.cfg, self.home / "idx.json")
             self.assertEqual(json.loads((self.home / "idx.json").read_text(encoding="utf-8"))["interests"], text)
 
+    def test_index_carries_the_computer_or_says_it_is_unknown(self):
+        spec = "# My computer\nAnything at all.\n## My PC\n- Graphics card: RTX 4070 (12 GB) – \u6d4b\u8bd5\n"
+        for text, want in ((None, brain.COMPUTER_UNKNOWN), (" \n", brain.COMPUTER_UNKNOWN), (spec, spec)):
+            if text:
+                (self.repo / "Computer.md").write_text(text, encoding="utf-8")
+            with mock.patch("builtins.print"):
+                self.assertEqual(brain.cmd_index(self.cfg, self.home / "idx.json"), 0)
+            got = json.loads((self.home / "idx.json").read_text(encoding="utf-8"))
+            self.assertEqual(got["computer"], want)
+            self.assertEqual(len(got["notes"]), 1)  # Computer.md is never listed as a topic note
+
     def test_an_update_carries_the_note_as_it_was_and_a_create_does_not(self):
         for change in ({}, {"action": "create", "path": "Topics/claude/skills.md"}):
             f = self.proposal(**change)

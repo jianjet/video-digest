@@ -485,6 +485,23 @@ class Run(unittest.TestCase):
             self.assertEqual(ask(advice="no", advice_why="Fake.", **key), ("no", "Fake."))
         self.assertLessEqual(len(ask(advice="no", advice_why="word " * 100)[1]), 220)
 
+    def test_precheck_gets_the_sandbox_limits_and_not_the_users_pc(self):
+        prompts = []
+        def claude(prompt, *a, **k):
+            prompts.append(prompt)
+            return "no idea"
+        spec = sandbox.clone_dir(self.cfg) / "Computer.md"
+        for text in (None, "# My computer\n## My PC\n- RTX 4070\n## The sandbox\n- 2 cores\n### Disk\n- 50 GB\n## Other\n- printer\n"):
+            if text:
+                spec.parent.mkdir(parents=True, exist_ok=True)
+                spec.write_text(text, encoding="utf-8")
+            sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=claude)
+        self.assertIn("processor, memory and disk are unknown", prompts[0])
+        self.assertIn("- 2 cores", prompts[1])
+        self.assertIn("- 50 GB", prompts[1])
+        for private in ("RTX 4070", "printer"):
+            self.assertNotIn(private, prompts[1])
+
     def test_precheck_without_json_needs_a_look(self):
         got = sandbox.precheck(sq.QueueItem(id="a", tool="x"), self.cfg, claude=lambda *a, **k: "no idea")
         self.assertEqual(got["verdict"], "needs")

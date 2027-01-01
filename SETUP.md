@@ -57,6 +57,7 @@ In Claude Code, from any folder:
 ```
 - On the first run Claude asks what your Brain is for and writes `~/video-digest/goals.md` (the shape is in `goals.example.md`).
 - What you care about can live in the Brain itself: an `Interests.md` at the root of the Brain repo, one interest per line (`- **ai**: AI tools, models, prompting`). When it exists, it is used instead of the Areas in goals.md.
+- So can your computer: a `Computer.md` at the root of the Brain repo, in your own words, with a `## My PC` part (graphics card and its memory, processor, memory) and a `## Sandbox` part (the VM's cores, memory, disk). Tools are then judged against it; without it Claude says your specs are unknown.
 - The first speech-to-text downloads about 1 GB of models once.
 - Everything it makes goes to `~/video-digest/`. Set `VIDEO_DIGEST_HOME` to use another folder.
 
