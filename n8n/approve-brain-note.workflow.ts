@@ -32,10 +32,13 @@ const normalize = node({ type: 'n8n-nodes-base.set', version: 3.5, config: { nam
   { id: 'base_content', name: 'base_content', value: expr("{{ $json.body.base_content || '' }}"), type: 'string' }
 ] } } } });
 
+const whyNoTest = node({ type: 'n8n-nodes-base.code', version: 2, config: { name: 'Why No Test', parameters: { mode: 'runOnceForEachItem', language: 'javaScript',
+  jsCode: "// Why this video comes with no sandbox test, in words for the approval message. Empty when a test will be offered.\n// The reason is already in the note (\"Worth trying: later — once you have ...\"); only ideas this proposal adds count.\nconst p = $json;\nconst plain = (s) => String(s || '').replace(/([_*\\x60\\[])/g, '\\\\$1');\nconst ideas = (text) => {\n  const out = [];\n  let idea = '';\n  for (const raw of String(text || '').split(/\\r?\\n/)) {\n    const line = raw.trim();\n    if (line.startsWith('## ')) idea = line.slice(3).split(': ')[0].trim();\n    const m = line.match(/^- Worth trying:\\s*([a-z ]+?)\\s*(?:[—–:,;-]+\\s*(.+))?$/i);\n    if (m) out.push({ idea, label: m[1].toLowerCase(), why: m[2] || '', key: idea + '|' + line });\n  }\n  return out;\n};\nconst words = ({ label, why }) => {\n  if (label === 'try now') return 'one to try yourself, the steps are in the note';\n  let w = why.replace(/\\s*\\([^)]*\\)/g, '').split(/;|\\.\\s/)[0].replace(/\\.$/, '').replace(/^becomes try now\\s+/i, '').trim();\n  if (w.length > 160) w = w.slice(0, 160).replace(/\\s+\\S*$/, '') + '…';\n  const start = label === 'by hand' ? 'try it yourself' : label;\n  return w ? start + ', ' + w : start;\n};\nlet no_test = '';\nif (!(p.try_now || []).length && !/^\\d{4}-\\d\\d-\\d\\d-tested-/.test(p.id || '')) {\n  const old = new Set(ideas(p.base_content).map((i) => i.key));\n  const found = ideas(p.content).filter((i) => !old.has(i.key)).slice(0, 3);\n  no_test = found.length\n    ? '🧪 No test this time:\\n' + found.map((i) => '• ' + plain(i.idea) + ': ' + plain(words(i))).join('\\n')\n    : '🧪 No test this time: this video has no tool that is ready to try.';\n}\nreturn { json: { ...p, no_test } };" } } });
+
 const askApproval = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config: { name: 'Ask for Approval', parameters: {
   resource: 'message', operation: 'sendAndWait', chatId,
   message: expr("{{ /^\\d{4}-\\d\\d-\\d\\d-tested-/.test($json.id || '') ? '🧪 *From your tool test*' : '🎬 *From a video*' }}, {{ $json.action === 'create' ? 'new note' : 'adds to a note you have' }}:\n{{ String($json.title || '')" + MD
-    + " }}\n\n{{ String($json.summary || '')" + MD + " }}\n\nSource:\n{{ ($json.sources || []).map(s => String(s)" + MD + ").slice(0, 8).join('\\n') }}"
+    + " }}\n\n{{ String($json.summary || '')" + MD + " }}{{ $json.no_test ? '\\n\\n' + $json.no_test : '' }}\n\nSource:\n{{ ($json.sources || []).map(s => String(s)" + MD + ").slice(0, 8).join('\\n') }}"
     + "\n\n✅ Approve: I save it in {{ String($json.path || '')" + MD
     + " }}{{ ($json.try_now || []).length ? '\\n🧪 Then I ask if your PC should safely test ' + $json.try_now.slice(0, 3).map(t => String(t.tool || '')" + MD
     + ").join(', ') : '' }}\n❌ Reject: nothing is saved, and similar ideas come later next time"),
@@ -164,6 +167,7 @@ const alertFailed = node({ type: 'n8n-nodes-base.telegram', version: 1.2, config
 export default workflow('video-digest-approve-brain-note', 'video-digest – Approve Brain Note')
   .add(receiveProposal)
   .to(normalize)
+  .to(whyNoTest)
   .to(askApproval)
   .to(approved
     .onTrue(getCurrentFile.to(checkFreshness.to(routeWrite
@@ -173,7 +177,7 @@ export default workflow('video-digest-approve-brain-note', 'video-digest – App
     .onFalse(rejected.onTrue(logReject.to(notifyNotSaved)).onFalse(notifyExpired)))
   .add(anyFailure)
   .to(alertFailed)
-  .group('Ask for approval', [normalize, askApproval, approved], { description: 'Shows the proposed note in Telegram and waits up to 7 days for Approve or Reject' })
+  .group('Ask for approval', [normalize, whyNoTest, askApproval, approved], { description: 'Shows the proposed note in Telegram and waits up to 7 days for Approve or Reject' })
   .group('Save to brain', [getCurrentFile, checkFreshness, routeWrite, notifyStale, keepConversation, updateNote, createNote, logApprove, notifySaved], { description: 'Refuses a proposal only when the video part changed, else writes the note, keeps its conversation part and records the Approve' })
   .group('Offer sandbox tests', [hasTools, tools, loopTools, askSandbox, wantsTest, queueTest, receiptText, updateReceipt], { description: 'For each try-now tool in the note, asks Test in sandbox? and queues it in the Brain repo' })
   .group('Record reject', [rejected, logReject, notifyNotSaved, notifyExpired], { description: 'Records a Reject so similar topics rank lower next run; no answer is not counted as a Reject' });
