@@ -3,6 +3,7 @@
     fake_tool.py gallery ...   prints FAKE_LOG and the lines in FAKE_LINES, writes the saved replies FAKE_PAGE (one) and
                                FAKE_PAGES (JSON [[number, body], ...]), then hangs (FAKE_HANG) or exits FAKE_RC
                                with -D it is a post's download instead: one image (three slides for FAKE_CAROUSEL), or
+                               one video for FAKE_ONE_VIDEO, with its facts unless FAKE_NO_CAPTION_FILE (caption: FAKE_CAPTION), or
                                FAKE_GALLERY_ERROR for FAKE_BAD; FAKE_GALLERY_WARNING goes to stderr; FAKE_PAGE is saved too
     fake_tool.py ytdlp ...     writes a small audio file and, with -k, the video; fails with FAKE_YTDLP_ERROR for shortcodes
                                in FAKE_BAD; with FAKE_YTDLP_WARNING set, those shortcodes get the file, exit 0 and that warning
@@ -13,7 +14,6 @@
 """
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -21,7 +21,7 @@ from pathlib import Path
 
 def gallery(args):
     if "-D" in args:  # a post's files; a listing never passes -D
-        code = re.search(r"/p/([^/]+)/", args[-1]).group(1)
+        code = args[args.index("-f") + 1].rsplit("_{num}", 1)[0]
         if "FAKE_PAGE" in os.environ:
             Path("01_https_www.instagram.com_api_v1_media_info.txt").write_text(os.environ["FAKE_PAGE"], encoding="utf-8")
         if code in os.environ.get("FAKE_BAD", "").split(","):
@@ -30,6 +30,14 @@ def gallery(args):
         print(os.environ.get("FAKE_GALLERY_WARNING", ""), file=sys.stderr)
         folder = Path(args[args.index("-D") + 1])
         folder.mkdir(parents=True, exist_ok=True)
+        post = args[args.index("-o") + 1] if "-o" in args else ""
+        if post.startswith("postprocessors=") and "FAKE_NO_CAPTION_FILE" not in os.environ:
+            (folder / json.loads(post.split("=", 1)[1])[0]["filename"]).write_text(json.dumps(
+                {"post_url": f"https://www.instagram.com/p/{code}/", "post_date": "2026-12-16 16:53:45", "username": "someone",
+                 "description": os.environ.get("FAKE_CAPTION", "the caption")}), encoding="utf-8")
+        if code in os.environ.get("FAKE_ONE_VIDEO", "").split(","):  # a reel shared with a /p/ or /share/ link
+            (folder / f"{code}_1.mp4").write_bytes(b"video")
+            return
         (folder / f"{code}_1.jpg").write_bytes(b"image")
         if code in os.environ.get("FAKE_CAROUSEL", "").split(","):
             (folder / f"{code}_2.mp4").write_bytes(b"video")

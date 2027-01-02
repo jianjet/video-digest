@@ -1254,6 +1254,8 @@ class LinkParsing(unittest.TestCase):
         self.assertEqual(ig.link_id("https://youtu.be/dQw4w9WgXcQ?si=x"), ("youtube", "dQw4w9WgXcQ"))
         self.assertEqual(ig.link_id("https://youtube.com/shorts/-bcdefghijk"), ("youtube", "-bcdefghijk"))
         self.assertEqual(ig.link_id("https://www.tiktok.com/@who/video/7301234567890"), ("tiktok", "7301234567890"))
+        self.assertEqual(ig.link_id("https://www.instagram.com/share/IaShare1x"), ("instagram", "IaShare1x"))
+        self.assertEqual(ig.link_id("https://www.instagram.com/share/p/IaShare2x/?igsh=x"), ("instagram", "IaShare2x"))
         folder, code = ig.link_id("https://example.com/talk.mp4")
         self.assertEqual(folder, "web")
         self.assertRegex(code, r"^u[0-9a-f]{10}$")
@@ -1282,6 +1284,60 @@ class LinkParsing(unittest.TestCase):
                                                                "uploader": "Ann", "title": "T", "description": "D\nmore"}),
                                                    encoding="utf-8")
             self.assertEqual(ig.info_meta(d, "abc"), {"url": "https://x/y", "date": "2026-11-01", "caption": "Ann: T · D more"})
+
+
+    def test_info_meta_reads_gallery_dls_facts_too(self):
+        long = "word " * 200 + "end"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "abc.info.json").write_text(json.dumps({"post_url": "https://x/p/abc/", "username": "ann",
+                                                               "post_date": "2026-12-16 16:53:45", "description": long}),
+                                                   encoding="utf-8")
+            self.assertEqual(ig.info_meta(d, "abc"), {"url": "https://x/p/abc/", "date": "2026-12-16", "caption": f"ann: {long}"})
+
+
+class KeptPictures(unittest.TestCase):
+    """What Claude gets to look at from a post's slides."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.folder, self.dest = Path(d.name) / "post1", Path(d.name) / "frames"
+        self.folder.mkdir()
+
+    def keep(self, **cfg):
+        def cut(video, seconds, folder, name, width):
+            (Path(folder) / name).write_bytes(b"frame")
+            return True
+        with mock.patch.object(ig.key_frames, "duration", return_value=4.0), mock.patch.object(ig.key_frames, "cut", cut), \
+                mock.patch.object(ig.key_frames, "scene_times", return_value=[]):
+            kept = ig.keep_key_frames(self.folder, self.dest, cfg)
+        with open(self.dest / "index.csv", newline="", encoding="utf-8") as f:
+            return kept, list(csv.DictReader(f))
+
+    def test_a_mixed_carousel_keeps_its_pictures_and_its_video_frames(self):
+        for name in ("post1_1.jpg", "post1_2.mp4", "post1_3.webp"):
+            (self.folder / name).write_bytes(b"x")
+        kept, rows = self.keep()
+        self.assertEqual(kept, len(rows))
+        self.assertEqual([r["time"] for r in rows if r["reason"] == "picture"], ["slide 1", "slide 3"])
+        frames = [r for r in rows if r["reason"] != "picture"]
+        self.assertTrue(frames)
+        self.assertTrue(all(r["time"].startswith("slide 2 ") for r in frames), frames)  # its place in the post, not 1st video
+        self.assertTrue(all((self.dest / r["file"]).exists() for r in rows))
+
+    def test_the_frames_screen_text_cut_for_itself_are_not_pictures_of_the_post(self):
+        (self.folder / "post1.mp4").write_bytes(b"x")
+        (self.folder / "frames_post1").mkdir()  # where screen_text.py leaves its frames
+        (self.folder / "frames_post1" / "frame_00001.jpg").write_bytes(b"x")
+        kept, rows = self.keep()
+        self.assertEqual([r for r in rows if r["reason"] == "picture"], [])
+        self.assertFalse((self.dest / "frame_00001.jpg").exists())
+
+    def test_every_picture_is_kept_past_the_frame_cap(self):
+        for n in range(1, 13):
+            (self.folder / f"post1_{n}.jpg").write_bytes(b"x")
+        kept, rows = self.keep(MAX_FRAMES="5")
+        self.assertEqual((kept, [r["time"] for r in rows]), (12, [f"slide {n}" for n in range(1, 13)]))
 
 
 class LinkRuns(Tmp):
@@ -1331,6 +1387,56 @@ class LinkRuns(Tmp):
         link = "https://www.instagram.com/p/CpPost12/"
         self.assertEqual(self.run_links(link, FAKE_NO_VIDEO="CpPost12"), 0)
         self.assertTrue((self.root / "instagram" / "frames" / "CpPost12").exists())
+
+    SHARE = "https://www.instagram.com/share/IaShare1x"
+
+    def text(self, code):
+        return (self.root / "instagram" / "transcripts" / f"{code}.md").read_text(encoding="utf-8")
+
+    def test_a_shared_picture_post_gives_its_pictures_and_its_caption(self):
+        self.assertEqual(self.run_links(self.SHARE, FAKE_NO_VIDEO="IaShare1x", FAKE_SCREEN="IaShare1x"), 0)
+        self.assertTrue((self.root / "instagram" / "frames" / "IaShare1x" / "IaShare1x_1.jpg").exists())
+        self.assertIn("- url: https://www.instagram.com/p/IaShare1x/", self.text("IaShare1x"))
+        self.assertIn("- caption: someone: the caption", self.text("IaShare1x"))
+        self.assertIn("shown in IaShare1x", self.text("IaShare1x"))
+
+    def test_a_picture_without_any_text_still_hands_over_its_caption(self):
+        self.assertEqual(self.run_links(self.SHARE), 0)
+        self.assertIn("- caption: someone: the caption", self.text("IaShare1x"))
+
+    def test_a_caption_that_did_not_come_is_said_not_left_blank(self):
+        self.assertEqual(self.run_links(self.SHARE, FAKE_NO_CAPTION_FILE="1"), 0)
+        self.assertIn("- caption: [could not be read]", self.text("IaShare1x"))
+
+    def test_a_mixed_carousel_link_is_fetched_whole(self):
+        with mock.patch.object(ig, "has_sound", return_value=True):
+            self.assertEqual(self.run_links("https://www.instagram.com/p/CpPost12/", FAKE_CAROUSEL="CpPost12"), 0)
+        self.assertEqual(self.calls(), [])  # yt-dlp would take one item and call it done
+        self.assertIn("### Slide 2", self.text("CpPost12"))
+        self.assertIn("### Slide 10", self.text("CpPost12"))
+
+    def test_a_shared_reel_reads_like_a_reel_not_like_a_carousel(self):
+        with mock.patch.object(ig, "has_sound", return_value=True):
+            self.assertEqual(self.run_links(self.SHARE, FAKE_ONE_VIDEO="IaShare1x"), 0)
+        self.assertIn("words from IaShare1x", self.text("IaShare1x"))
+        self.assertNotIn("Slide", self.text("IaShare1x"))
+
+    def test_pictures_that_cannot_be_fetched_are_a_plain_failure(self):
+        code = self.run_links(self.SHARE, FAKE_BAD="IaShare1x", FAKE_NO_VIDEO="IaShare1x",
+                              FAKE_GALLERY_ERROR="[instagram][error] NotFoundError")
+        self.assertEqual(code, ig.EXIT_FAIL)
+        self.assertFalse((self.root / "instagram" / "transcripts" / "IaShare1x.md").exists())
+        self.assertTrue(any("IaShare1x: download failed: its pictures could not be fetched" in p and "NotFoundError" in p
+                            for p in self.printed), self.printed)
+
+    def test_a_wall_on_a_shared_post_stops_instagram_without_a_second_try(self):
+        code = self.run_links(f"{self.SHARE} {self.IG}", FAKE_BAD="IaShare1x",
+                              FAKE_GALLERY_ERROR="[instagram][error] HTTP redirect to login page")
+        self.assertEqual((code, self.calls()), (ig.EXIT_LOGIN, []))
+
+    def test_a_reel_link_to_a_picture_post_falls_back_too(self):
+        self.assertEqual(self.run_links(self.IG, FAKE_NO_VIDEO="DAbc123xyz"), 0)
+        self.assertIn("- caption: someone: the caption", self.text("DAbc123xyz"))
 
     def test_no_login_needed_for_youtube_only(self):
         (self.profile / "cookies.sqlite").unlink()

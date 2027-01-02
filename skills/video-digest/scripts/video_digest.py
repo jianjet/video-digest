@@ -79,7 +79,10 @@ TMP_NAME = ".tmp"
 SCREEN_HEAD = "## On screen"
 SCREEN_LINE = f"\n{SCREEN_HEAD}\n"  # a whole line: a caption can hold the same words
 REFUSED = {"login": "login_required", "rate": "429"}  # what classify() reads, for a reason found in a saved reply
-CAPTION_CHARS = 300
+CAPTION_CHARS = 300       # in index.csv
+LINK_CAPTION_CHARS = 2200  # Instagram's own limit: in a picture post the caption is often where the content is
+NO_CAPTION_READ = "[could not be read]"
+NO_VIDEO_RE = re.compile(r"There is no video in this post")  # yt-dlp, on a photo or a carousel of photos
 BELOW_NORMAL = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # Windows only; children inherit it
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows only: no console window for a console child (python.exe, see console_python); its children inherit the hidden console
 EXIT_FAIL, EXIT_LOGIN, EXIT_RATE = 1, 3, 4
@@ -99,6 +102,8 @@ LONG_SECONDS = 600        # over this much video, a post gets MAX_FRAMES_LONG ke
 HANDLE_RE = re.compile(r"^(?!\.+$)[A-Za-z0-9._]{1,30}$")
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{5,40}$")
 URL_CODE_RE = re.compile(r"instagram\.com/(?:[^/\s]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
+SHARE_RE = re.compile(r"instagram\.com/share/([A-Za-z0-9_-]+)/?(?:[?#]|$)", re.I)  # the app's Share button: does not say what it is
+MAYBE_PICTURES_RE = re.compile(r"/p/|instagram\.com/share/(?!reels?/)", re.I)  # links that can hold pictures
 REQUEST_RE = re.compile(r'https?://(\S+?):\d+ "(?:GET|POST|HEAD) (\S+) HTTP/[\d.]+" (\d{3})')
 LOG_LINE_RE = re.compile(r"^\[[\w.-]+\]\[(?:error|warning)\]")  # -v can also dump whole pages; those lines must not count
 WALL_PATH_RE = re.compile(r"^/(?:accounts/login|challenge)\b")
@@ -525,7 +530,7 @@ def cmd_list(handle, days, root=None, now=None, tab="posts"):
 
 def link_id(url):
     """A link -> (folder, id): its site's folder and an id that is stable across runs and safe as a file name."""
-    m = URL_CODE_RE.search(url)
+    m = URL_CODE_RE.search(url) or SHARE_RE.search(url)
     if m and "instagram.com" in url.lower():
         return "instagram", m.group(1)
     m = YOUTUBE_RE.search(url)
@@ -557,17 +562,17 @@ def parse_links(value):
 
 
 def info_meta(folder, code):
-    """What yt-dlp's <code>.info.json says about a link: {url, date, caption}; {} when there is none."""
+    """What <code>.info.json says about a link, from yt-dlp or from download_post: {url, date, caption}; {} when there is none."""
     f = Path(folder) / f"{code}.info.json"
     try:
         info = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    day = str(info.get("upload_date") or "")
-    who = info.get("uploader") or info.get("channel") or ""
+    day = str(info.get("upload_date") or info.get("post_date") or "")[:10].replace("-", "")
+    who = info.get("uploader") or info.get("channel") or info.get("username") or ""
     words = " · ".join(x for x in (info.get("title"), info.get("description")) if x)
-    return {"url": info.get("webpage_url") or "", "date": f"{day[:4]}-{day[4:6]}-{day[6:]}" if len(day) == 8 else "",
-            "caption": one_line(f"{who}: {words}" if who else words)}
+    return {"url": info.get("webpage_url") or info.get("post_url") or "", "date": f"{day[:4]}-{day[4:6]}-{day[6:]}" if len(day) == 8 else "",
+            "caption": one_line(f"{who}: {words or '[no caption]'}" if who else words, LINK_CAPTION_CHARS)}
 
 
 def parse_picks(value):
@@ -636,20 +641,48 @@ def download_audio(code, url, folder, cookies):
 
 
 def download_post(code, url, folder, cookies):
-    """A photo or carousel post's files into its own folder, named <code>_<slide>. Returns (folder or None, message):
-    the message is why it failed, or on success that Instagram left a slide out."""
+    """A photo or carousel post's files into its own folder, named <code>_<slide>, and its facts as <code>.info.json. A post
+    that is one video is named <code> alone, like a reel. gallery-dl exits with an error when any slide fails to download.
+    Returns (folder or None, message): the message is why it failed, or on success that Instagram left a slide out."""
     pages = folder / "pages"  # --write-pages writes to the working folder
     pages.mkdir(parents=True, exist_ok=True)
-    cmd = GALLERY_DL + ["--config-ignore", "--no-skip", "--write-pages"] + login_args(cookies) + [
+    facts = json.dumps([{"name": "metadata", "mode": "json", "event": "post", "directory": ".", "filename": f"{code}.info.json"}])
+    cmd = GALLERY_DL + ["--config-ignore", "--no-skip", "--write-pages", "-o", f"postprocessors={facts}"] + login_args(cookies) + [
                         "--sleep-request", "6-12", "--sleep-429", "120", "--retries", "1", "-D", str(folder),
-                        "-f", "{post_shortcode}_{num}.{extension}", url]
+                        "-f", code + "_{num}.{extension}", url]  # not {post_shortcode}: a /share/ link has an id of its own
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=pages,
                           creationflags=NO_WINDOW)
-    if done.returncode == 0 and media_files(folder):
+    files = media_files(folder)
+    if done.returncode == 0 and files:
+        if len(files) == 1 and files[0].suffix.lower() in VIDEO_EXT:
+            files[0].rename(files[0].with_name(code + files[0].suffix))
         return folder, next((ln.strip() for ln in done.stderr.splitlines() if "Missing media" in ln), "")
     error = (done.stderr or done.stdout or "no file written").strip()
     kind = refusal(LogWatch(), pages)  # a checkpoint can come as an HTTP 400 with the reason only in the body
     return None, f"{error}\n{REFUSED[kind]}" if kind else error
+
+
+def download_link(code, url, folder, cookies):
+    """An Instagram link that no listing described. One that can hold pictures goes to gallery-dl first: it gets every slide,
+    where yt-dlp takes one video and drops the pictures. Each tool is the other's second try, unless Instagram refused.
+    Returns (path or None, message, came from download_post)."""
+    if MAYBE_PICTURES_RE.search(url):
+        path, error = download_post(code, url, folder, cookies)
+        if path or classify(error):
+            return path, error, True
+        shutil.rmtree(folder, ignore_errors=True)
+        time.sleep(random.uniform(*PAUSE))
+        path, second = download_audio(code, url, folder, cookies)
+        if not path and NO_VIDEO_RE.search(second):
+            second = f"its pictures could not be fetched: {error.splitlines()[-1]}"
+        return path, second, False
+    path, error = download_audio(code, url, folder, cookies)
+    if path or not NO_VIDEO_RE.search(error):
+        return path, error, False
+    shutil.rmtree(folder, ignore_errors=True)
+    time.sleep(random.uniform(*PAUSE))
+    path, error = download_post(code, url, folder, cookies)
+    return path, error if path or classify(error) else f"its pictures could not be fetched: {error.splitlines()[-1]}", True
 
 
 def has_sound(path):
@@ -732,23 +765,27 @@ def mark_unreliable(path, note):
 
 
 def keep_key_frames(folder, dest, cfg):
-    """The frames Claude looks at, kept before the media is deleted: key frames of the videos, else the photo slides.
-    Returns how many were kept."""
+    """What Claude looks at, kept before the media is deleted: every picture, and key frames of the videos, all listed in
+    dest/index.csv. The frame cap is for videos; pictures are never thinned out. Returns how many were kept."""
     videos = videos_in(folder)
+    # only the post's own files: screen_text.py leaves the frames it cut in folders of their own in here
+    images = sorted((p for p in media_files(folder) if p.parent == folder and p.suffix.lower() in KEEP_IMAGE_EXT),
+                    key=lambda p: (slide_of(p, folder.name), p.name))
+    kept = 0
     cap = int(vd_config.number("MAX_FRAMES", cast=float) if cfg is None else float(cfg.get("MAX_FRAMES") or 20))
     if videos:
         if sum(key_frames.duration(v) for v in videos) > LONG_SECONDS:
             cap = int(float(cfg.get("MAX_FRAMES_LONG") or 60))
-        return key_frames.keep(videos, dest, threshold=float(cfg.get("SCENE_THRESHOLD") or 0.30),
+        slides = [slide_of(v, folder.name) for v in videos]
+        kept = key_frames.keep(videos, dest, threshold=float(cfg.get("SCENE_THRESHOLD") or 0.30),
                                every=float(cfg.get("FRAME_EVERY_SEC") or 3), cap=cap,
-                               width=int(float(cfg.get("FRAME_WIDTH") or 1080)))
-    images = sorted((p for p in media_files(folder) if p.suffix.lower() in KEEP_IMAGE_EXT),
-                    key=lambda p: (slide_of(p, folder.name), p.name))[:cap]
+                               width=int(float(cfg.get("FRAME_WIDTH") or 1080)), slides=slides if any(slides) else None)
     if images:
         dest.mkdir(parents=True, exist_ok=True)
         for img in images:
             shutil.copy2(img, dest / img.name)
-    return len(images)
+        key_frames.list_pictures(dest, [(img.name, slide_of(img, folder.name) or 1) for img in images], new=not videos)
+    return kept + len(images)
 
 
 def priority_name(proc):
@@ -869,18 +906,25 @@ def cmd_transcribe(handle, picks_arg, limit, root=None, urls=None, login=True):
             todo = todo[:limit]
 
         listen, fetched, failed, blocked, in_a_row = {}, [], [], None, 0
-        speech, silent = [], []
+        speech, silent, posts = [], [], set()
         for n, code in enumerate(todo):
             if n:
                 time.sleep(random.uniform(*PAUSE))
             url = urls.get(code) or index.get(code, {}).get("url") or f"https://www.instagram.com/reel/{code}/"
             is_post = index.get(code, {}).get("type") == "post"
-            path, error = (download_post if is_post else download_audio)(code, url, tmp / code, cookies)
-            if not path and not is_post and urls and login and "/p/" in url and not classify(error):
-                shutil.rmtree(tmp / code, ignore_errors=True)  # a photo or carousel given as a link: no video to pull
-                path, error = download_post(code, url, tmp / code, cookies)
-                is_post = bool(path)
-            metas[code] = {**info_meta(tmp / code, code), **{k: v for k, v in index.get(code, {}).items() if v}}
+            if urls and login and not is_post:
+                path, error, is_post = download_link(code, url, tmp / code, cookies)
+            else:
+                path, error = (download_post if is_post else download_audio)(code, url, tmp / code, cookies)
+            facts = info_meta(tmp / code, code)
+            metas[code] = {**facts, **{k: v for k, v in index.get(code, {}).items() if v}}
+            if facts.get("caption"):
+                metas[code]["caption"] = facts["caption"]  # whole; index.csv holds only its start
+            elif path and is_post:
+                metas[code].setdefault("caption", NO_CAPTION_READ)
+                log(f"{code}: its caption could not be read")
+            if path and is_post:
+                posts.add(code)
             files = [path] if path and not is_post else sounds_in(path) if path else []
             if path and files is None:
                 path, error = None, "a video in it could not be read"
@@ -945,7 +989,10 @@ def cmd_transcribe(handle, picks_arg, limit, root=None, urls=None, login=True):
                 failed.append(code)
                 log(f"{code}: its on-screen text could not be read")
                 continue
-            add_screen_text(root / handle / "transcripts" / f"{code}.md", code, handle, metas.get(code, {}), found[code])
+            text = root / handle / "transcripts" / f"{code}.md"
+            add_screen_text(text, code, handle, metas.get(code, {}), found[code])
+            if code in posts and not text.exists():  # a picture without words: its caption is all the text there is
+                write_transcript(text, code, handle, metas[code], "")
             archive.mark_screen(handle, code, datetime.now(timezone.utc))
 
         for code in fetched:  # the frames Claude looks at, before the media is deleted

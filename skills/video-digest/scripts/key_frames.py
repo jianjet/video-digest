@@ -73,8 +73,9 @@ def cut(video, seconds, folder, name, width):
     return done.returncode == 0 and (Path(folder) / name).exists()
 
 
-def keep(videos, dest, threshold=0.30, every=3.0, cap=20, width=1080):
-    """Key frames of one post's videos (several for a carousel) into dest. Returns the number of frames written."""
+def keep(videos, dest, threshold=0.30, every=3.0, cap=20, width=1080, slides=None):
+    """Key frames of one post's videos (several for a carousel) into dest. slides: each video's place in the post, when
+    pictures stand between them. Returns the number of frames written."""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     for old in list(dest.glob("*.jpg")) + list(dest.glob("index.csv")):
@@ -84,17 +85,27 @@ def keep(videos, dest, threshold=0.30, every=3.0, cap=20, width=1080):
         return 0
     per_video = max(1, cap // len(videos))
     rows, n = [], 0
-    for slide, video in enumerate(videos, 1):
+    many = bool(slides) or len(videos) > 1
+    for slide, video in zip(slides or range(1, len(videos) + 1), videos):
         length = duration(video)
         for seconds, why in pick(length, scene_times(video, threshold), every, per_video):
             n += 1
-            tag = f"s{slide}_" if len(videos) > 1 else ""
+            tag = f"s{slide}_" if many else ""
             name = f"{n:02d}_{tag}{mmss(seconds).replace(':', 'm')}s.jpg"
             if cut(video, seconds, dest, name, width):
-                label = f"slide {slide} {mmss(seconds)}" if len(videos) > 1 else mmss(seconds)
+                label = f"slide {slide} {mmss(seconds)}" if many else mmss(seconds)
                 rows.append([name, f"{seconds:.2f}", label, why])
     with open(dest / "index.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["file", "seconds", "time", "reason"])
         w.writerows(rows)
     return len(rows)
+
+
+def list_pictures(dest, pictures, new):
+    """Adds a post's pictures, as (file name, slide), to dest/index.csv; new=True starts the file."""
+    with open(Path(dest) / "index.csv", "w" if new else "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["file", "seconds", "time", "reason"])
+        w.writerows([name, "", f"slide {slide}", "picture"] for name, slide in pictures)
